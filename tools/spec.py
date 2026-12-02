@@ -67,7 +67,8 @@ def rust_fns():
             if f.endswith(".rs"):
                 path = os.path.join(dirpath, f)
                 rel = os.path.relpath(path, ROOT)
-                found.update((rel, name) for name in fn_re.findall(open(path, encoding="utf-8").read()))
+                # A Rust fn can't start with a digit, so `_529_overloaded` covers "529 overloaded".
+                found.update((rel, name.lstrip("_")) for name in fn_re.findall(open(path, encoding="utf-8").read()))
     return found
 
 

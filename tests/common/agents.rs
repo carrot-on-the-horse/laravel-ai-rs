@@ -330,3 +330,40 @@ impl Agent for ConstrainedStructuredAgent {
         ])
     }
 }
+
+/// `#[Provider('anthropic')]`
+pub struct AnthropicAgent;
+
+impl Agent for AnthropicAgent {
+    fn instructions(&self) -> String {
+        "You are a helpful assistant.".into()
+    }
+
+    fn provider(&self) -> Option<ProviderSelection> {
+        Some("anthropic".into())
+    }
+}
+
+/// `Tests\Fixtures\Agents\AnthropicToolSearchAgent`.
+pub struct AnthropicToolSearchAgent;
+
+impl Agent for AnthropicToolSearchAgent {
+    fn instructions(&self) -> String {
+        "You are a helpful assistant.".into()
+    }
+
+    fn tools(&self) -> Vec<Arc<dyn Tool>> {
+        vec![
+            Arc::new(super::tools::NonStrictTool),
+            Arc::new(laravel_ai_rs::provider_tools::ToolSearch::new([Arc::new(super::tools::DeferredTool) as Arc<dyn Tool>])),
+        ]
+    }
+
+    fn provider(&self) -> Option<ProviderSelection> {
+        Some("anthropic".into())
+    }
+
+    fn model(&self) -> Option<String> {
+        Some("claude-opus-4-8".into())
+    }
+}

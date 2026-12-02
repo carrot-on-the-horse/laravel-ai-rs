@@ -3,4 +3,11 @@
 #[path = "../common/mod.rs"]
 mod common;
 
+mod agent_fake;
+mod base_url;
+mod error_handling;
+mod provider_options;
+mod provider_tool_calls;
+mod reasoning;
 mod request_mapping;
+mod tool_search;
