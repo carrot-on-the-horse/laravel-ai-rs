@@ -127,7 +127,8 @@ async fn provider_tools_are_sent_without_a_tool_choice(_app: Application) {
 #[laravel::test]
 async fn file_search_metadata_filter_escapes_quotes_and_trailing_backslashes() {
     let injected = "x\" OR tenant=\"globex";
-    let cases: [(&str, fn(FileSearchQuery, &str) -> FileSearchQuery, &str); 4] = [
+    type Build = fn(FileSearchQuery, &str) -> FileSearchQuery;
+    let cases: [(&str, Build, &str); 4] = [
         ("where", |q, v| q.r#where("category", v).r#where("path", "x\\"), r#"(category="x\" OR tenant=\"globex") AND (path="x\\")"#),
         ("whereNot", |q, v| q.where_not("category", v).where_not("path", "x\\"), r#"(category!="x\" OR tenant=\"globex") AND (path!="x\\")"#),
         ("whereIn", |q, v| q.where_in("category", [v, "x\\"]), r#"(category="x\" OR tenant=\"globex" OR category="x\\")"#),

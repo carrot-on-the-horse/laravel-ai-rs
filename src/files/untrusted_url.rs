@@ -110,7 +110,7 @@ fn validate(url: &Url, allowed_hosts: &[String]) -> Result<Vec<SocketAddr>, Erro
     }
     let raw_host = url.host_str().unwrap_or_default();
     let host = raw_host.trim_start_matches('[').trim_end_matches(']').trim_end_matches('.').to_lowercase();
-    if allowed_hosts.iter().any(|allowed| *allowed == host) {
+    if allowed_hosts.contains(&host) {
         return Ok(Vec::new());
     }
     if host.is_empty() || BLOCKED_HOSTS.contains(&host.as_str()) || BLOCKED_HOST_SUFFIXES.iter().any(|s| host.ends_with(s)) {

@@ -253,15 +253,14 @@ pub(super) fn convert_nullable_types(schema: Value) -> Value {
     let Value::Object(mut schema) = schema else { return schema };
     schema.remove("additionalProperties");
 
-    if let Some(Value::Array(types)) = schema.get("type") {
-        if types.iter().any(|t| t == "null") {
+    if let Some(Value::Array(types)) = schema.get("type")
+        && types.iter().any(|t| t == "null") {
             let remaining: Vec<Value> = types.iter().filter(|t| *t != "null").cloned().collect();
             if remaining.len() == 1 {
                 schema.insert("type".into(), remaining[0].clone());
                 schema.insert("nullable".into(), true.into());
             }
         }
-    }
 
     if let Some(Value::Object(properties)) = schema.get("properties").cloned() {
         let converted = properties.into_iter().map(|(k, v)| (k, convert_nullable_types(v))).collect();

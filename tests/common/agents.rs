@@ -393,3 +393,30 @@ impl Agent for NullableStructuredAgent {
         ])
     }
 }
+
+/// `Tests\Fixtures\Agents\StoredToolAgent`.
+#[derive(Default)]
+pub struct StoredToolAgent {
+    pub options: Map<String, Value>,
+}
+
+impl Agent for StoredToolAgent {
+    fn instructions(&self) -> String {
+        "You are a helpful assistant that generates numbers.".into()
+    }
+
+    fn tools(&self) -> Vec<Arc<dyn Tool>> {
+        vec![Arc::new(FixedNumberGenerator::default())]
+    }
+
+    fn max_steps(&self) -> Option<u32> {
+        Some(5)
+    }
+
+    fn provider_options(&self, _provider: &str) -> Option<Map<String, Value>> {
+        let mut options = Map::new();
+        options.insert("store".into(), true.into());
+        options.extend(self.options.clone());
+        Some(options)
+    }
+}

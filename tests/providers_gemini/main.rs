@@ -4,10 +4,14 @@
 mod common;
 
 mod agent_fake;
+mod error_handling;
 mod base_url;
+mod provider_options;
 mod provider_tool_calls;
 mod raw_response;
 mod reasoning;
 mod request_mapping;
 mod message_mapping;
+mod streaming;
+mod tool_call_loop;
 mod tool_mapping;

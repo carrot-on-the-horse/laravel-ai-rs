@@ -158,8 +158,7 @@ pub(super) fn thought_signature(steps: &[Value]) -> Option<String> {
         .iter()
         .filter(|s| is_thinking_step(s))
         .filter_map(|s| s.get("signature").and_then(Value::as_str))
-        .filter(|s| !s.is_empty())
-        .last()
+        .rfind(|s| !s.is_empty())
         .map(str::to_string)
 }
 
