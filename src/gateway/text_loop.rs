@@ -378,6 +378,7 @@ fn build_step(result: &StepResponse) -> Step {
         reasoning: result.reasoning.clone(),
         replay_blocks: result.replay_blocks.clone(),
         provider_tool_calls: result.provider_tool_calls.clone(),
+        raw: result.raw.clone(),
     }
 }
 

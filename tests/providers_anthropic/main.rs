@@ -8,6 +8,8 @@ mod base_url;
 mod error_handling;
 mod provider_options;
 mod provider_tool_calls;
+mod raw_response;
 mod reasoning;
 mod request_mapping;
+mod tool_call_loop;
 mod tool_search;

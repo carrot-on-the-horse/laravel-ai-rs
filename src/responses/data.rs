@@ -230,4 +230,7 @@ pub struct Step {
     pub replay_blocks: Vec<Value>,
     #[serde(default)]
     pub provider_tool_calls: Vec<ProviderToolCall>,
+    /// The provider's HTTP response for this step; never serialized.
+    #[serde(skip)]
+    pub raw: Option<super::RawResponse>,
 }
