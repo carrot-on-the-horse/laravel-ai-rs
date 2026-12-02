@@ -367,3 +367,29 @@ impl Agent for AnthropicToolSearchAgent {
         Some("claude-opus-4-8".into())
     }
 }
+
+/// `Tests\Fixtures\Agents\GeminiAgent`.
+pub struct GeminiAgent;
+
+impl Agent for GeminiAgent {
+    fn instructions(&self) -> String {
+        "You are a helpful assistant.".into()
+    }
+}
+
+/// `Tests\Fixtures\Agents\NullableStructuredAgent`.
+pub struct NullableStructuredAgent;
+
+impl Agent for NullableStructuredAgent {
+    fn instructions(&self) -> String {
+        "You are a helpful assistant that knows about periodic table elements and their properties.".into()
+    }
+
+    fn schema(&self) -> Option<Vec<(String, Type)>> {
+        Some(vec![
+            ("symbol".into(), JsonSchema::string().required()),
+            ("meltingPoint".into(), JsonSchema::number().nullable().required()),
+            ("boilingPoint".into(), JsonSchema::number().nullable().required()),
+        ])
+    }
+}

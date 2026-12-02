@@ -6,7 +6,7 @@
 
 use std::fmt;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
@@ -14,6 +14,8 @@ use laravel::http::UploadedFile;
 use serde_json::{Map, Value, json};
 
 use crate::Error;
+
+pub mod untrusted_url;
 pub use crate::provider_options::ProviderScoped;
 use crate::provider_options::object;
 
@@ -102,6 +104,8 @@ pub struct File {
     mime: Option<String>,
     headers: ProviderScoped,
     provider_options: ProviderScoped,
+    /// A remote file's response, fetched at most once (PHP's `HasRemoteContent::$response`).
+    remote: Arc<Mutex<Option<untrusted_url::RemoteContent>>>,
 }
 
 impl PartialEq for File {
@@ -112,7 +116,7 @@ impl PartialEq for File {
 
 impl File {
     pub fn new(kind: FileKind, source: FileSource) -> Self {
-        Self { kind, source, name: None, mime: None, headers: ProviderScoped::None, provider_options: ProviderScoped::None }
+        Self { kind, source, name: None, mime: None, headers: ProviderScoped::None, provider_options: ProviderScoped::None, remote: Arc::default() }
     }
 
     /// PHP's `as($name)`: the file name sent to providers.
@@ -197,6 +201,11 @@ impl File {
         }
         match &self.source {
             FileSource::Stored { path, disk } => storage_disk(disk.as_deref()).ok()?.mime_type(path).await.ok().flatten(),
+            FileSource::Remote(_) => {
+                let content_type = self.remote_content().await.ok()?.content_type?;
+                let mime = content_type.split(';').next().unwrap_or_default().trim().to_string();
+                (!mime.is_empty()).then_some(mime)
+            }
             _ => None,
         }
     }
@@ -225,9 +234,7 @@ impl File {
                     .map_err(|_| Error::Runtime(format!("File [{path}] does not exist on disk [{name}].")))?;
                 Ok(bytes.to_vec())
             }
-            FileSource::Remote(_) => {
-                Err(Error::Runtime("Reading a remote file's content is not supported yet; send its URL instead.".into()))
-            }
+            FileSource::Remote(_) => Ok(self.remote_content().await?.body),
             FileSource::Provider(_) => Err(Error::invalid(format!(
                 "Provider{} cannot be read directly. It is a reference to a file stored on an external provider.",
                 self.kind.label()
@@ -236,6 +243,19 @@ impl File {
                 "S3Document cannot be read directly. It is only supported by providers that accept S3 location references. Use StoredDocument or RemoteDocument instead if you need to send the file contents inline.",
             )),
         }
+    }
+
+    /// A remote file's response, fetched through [`untrusted_url::fetch`] once and then reused.
+    async fn remote_content(&self) -> Result<untrusted_url::RemoteContent, Error> {
+        let FileSource::Remote(url) = &self.source else {
+            return Err(Error::Logic("Only a remote file has a remote response.".into()));
+        };
+        if let Some(content) = self.remote.lock().unwrap_or_else(|e| e.into_inner()).clone() {
+            return Ok(content);
+        }
+        let content = untrusted_url::fetch(url).await?;
+        *self.remote.lock().unwrap_or_else(|e| e.into_inner()) = Some(content.clone());
+        Ok(content)
     }
 
     /// The file's content, base64-encoded.

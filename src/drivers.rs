@@ -10,6 +10,7 @@ pub(crate) fn text_gateway(driver: &str, _settings: &Map<String, Value>) -> Opti
     match driver {
         "openai" => Some(Arc::new(crate::gateway::openai::OpenAiGateway::new())),
         "anthropic" => Some(Arc::new(crate::gateway::anthropic::AnthropicGateway::new())),
+        "gemini" => Some(Arc::new(crate::gateway::gemini::GeminiGateway::new())),
         _ => None,
     }
 }

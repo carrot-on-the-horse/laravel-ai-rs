@@ -4,6 +4,7 @@
 pub mod fake;
 pub(crate) mod http;
 pub mod anthropic;
+pub mod gemini;
 pub mod openai;
 pub mod options;
 mod structured;

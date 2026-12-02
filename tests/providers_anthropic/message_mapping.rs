@@ -2,9 +2,6 @@
 //!
 //! PHP calls the gateway's private `mapMessages()` through reflection. These tests send the
 //! messages as conversation history and read the mapped request instead.
-//!
-//! Not ported yet: "remote text document is fetched and inlined because a url source is pdf only",
-//! which needs remote file fetching (PHP's `UntrustedUrl`).
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
@@ -341,6 +338,19 @@ async fn remote_pdf_document_is_sent_as_a_url_source(_app: Application) {
     prompt_with("Read this.", Document::from_url("https://example.com/report.pdf")).await.unwrap();
 
     http.assert_sent(|request| first_block(request)["source"] == json!({"type": "url", "url": "https://example.com/report.pdf"}));
+}
+
+#[laravel::test(app = anthropic::app)]
+async fn remote_text_document_is_fetched_and_inlined_because_a_url_source_is_pdf_only(_app: Application) {
+    let http = client::fake()
+        .with("example.com/*", client::response().header("Content-Type", "text/csv").body("email,state\na@b.it,ongoing\n"))
+        .with("api.anthropic.com/*", text_response("Hello"));
+
+    prompt_with("Read this.", Document::from_url("https://example.com/leads.csv")).await.unwrap();
+
+    http.assert_sent(|request| {
+        request.url() == "https://api.anthropic.com/v1/messages" && is_text_source(&first_block(request), "email,state\na@b.it,ongoing\n")
+    });
 }
 
 #[laravel::test(app = docs_app)]

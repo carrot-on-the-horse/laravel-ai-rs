@@ -15,6 +15,23 @@ pub struct AiConfig {
     pub default_for_classification: String,
     /// Each provider's settings, keyed by name, as in `ai.providers`.
     pub providers: IndexMap<String, Map<String, Value>>,
+    /// `ai.remote_files`: how remote file attachments are fetched.
+    pub remote_files: RemoteFiles,
+}
+
+/// `ai.remote_files`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct RemoteFiles {
+    /// The largest remote file to fetch, in kilobytes.
+    pub max_size: u64,
+    /// Hosts fetched without the private address check, such as an internal object store.
+    pub allowed_hosts: Vec<String>,
+}
+
+impl Default for RemoteFiles {
+    fn default() -> Self {
+        Self { max_size: crate::files::untrusted_url::MAX_KILOBYTES, allowed_hosts: Vec::new() }
+    }
 }
 
 impl Default for AiConfig {
@@ -76,6 +93,7 @@ impl AiConfig {
             default_for_reranking: "cohere".into(),
             default_for_classification: "typesafe".into(),
             providers,
+            remote_files: RemoteFiles::default(),
         }
     }
 
