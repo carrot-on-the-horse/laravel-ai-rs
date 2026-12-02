@@ -292,3 +292,41 @@ impl Agent for OpenAiToolSearchAgent {
         Some("gpt-5.4".into())
     }
 }
+
+/// `Tests\Fixtures\Agents\ThinkingToolChoiceAgent`.
+pub struct ThinkingToolChoiceAgent;
+
+impl Agent for ThinkingToolChoiceAgent {
+    fn instructions(&self) -> String {
+        "You are a helpful assistant.".into()
+    }
+
+    fn tool_choice(&self) -> Option<ToolChoice> {
+        Some(ToolChoice::required())
+    }
+
+    fn tools(&self) -> Vec<Arc<dyn Tool>> {
+        vec![Arc::new(RandomNumberGenerator::default())]
+    }
+
+    fn provider_options(&self, _provider: &str) -> Option<Map<String, Value>> {
+        options(json!({"thinking": {"type": "enabled", "budget_tokens": 10000}}))
+    }
+}
+
+/// `Tests\Fixtures\Agents\ConstrainedStructuredAgent`.
+pub struct ConstrainedStructuredAgent;
+
+impl Agent for ConstrainedStructuredAgent {
+    fn instructions(&self) -> String {
+        "You are a helpful assistant that uses structured output.".into()
+    }
+
+    fn schema(&self) -> Option<Vec<(String, Type)>> {
+        Some(vec![
+            ("score".into(), JsonSchema::integer().required().min(1).max(10)),
+            ("summary".into(), JsonSchema::string().required().min(1).max(280)),
+            ("tags".into(), JsonSchema::array().required().items(JsonSchema::string().max(20)).min(1).max(5)),
+        ])
+    }
+}

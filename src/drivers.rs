@@ -9,6 +9,7 @@ use crate::gateway::TextGateway;
 pub(crate) fn text_gateway(driver: &str, _settings: &Map<String, Value>) -> Option<Arc<dyn TextGateway>> {
     match driver {
         "openai" => Some(Arc::new(crate::gateway::openai::OpenAiGateway::new())),
+        "anthropic" => Some(Arc::new(crate::gateway::anthropic::AnthropicGateway::new())),
         _ => None,
     }
 }

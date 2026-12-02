@@ -16,6 +16,7 @@ pub fn create() -> Application {
 }
 pub mod assert;
 pub mod agents;
+pub mod anthropic;
 pub mod openai;
 pub mod streaming;
 pub mod tools;
