@@ -1,3 +1,5 @@
+#![allow(dead_code)]
+
 use laravel::foundation::ApplicationBuilder;
 use laravel::testing::prelude::*;
 
@@ -8,3 +10,4 @@ pub fn configure() -> ApplicationBuilder {
 pub fn create() -> Application {
     configure().create()
 }
+pub mod assert;
