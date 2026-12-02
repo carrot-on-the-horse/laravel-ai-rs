@@ -1,5 +1,4 @@
 //! Ported from tests/Feature/Providers/OpenAi/EncryptedReasoningTest.php.
-//! The streaming case is ported with streaming.
 
 use laravel::http::client::{self, FakeResponse, Request};
 use laravel::testing::prelude::*;
@@ -7,7 +6,7 @@ use laravel_ai_rs::messages::Message;
 use laravel_ai_rs::Promptable;
 use serde_json::{Value, json};
 
-use crate::common::agents::{MultiStepToolAgent, OpenAiAgent, ToolUsingAgent};
+use crate::common::agents::{MultiStepToolAgent, OpenAiAgent, ProviderOptionsWithToolsAgent, ToolUsingAgent};
 use crate::common::openai::{self, body, fake_response};
 
 /// Every test here runs with `store` disabled (the file's `beforeEach`).
@@ -275,4 +274,48 @@ async fn stateless_tool_follow_up_drops_file_search_calls_but_keeps_the_surround
 
     let blocks = assistant_replay_blocks(&response.messages, false);
     assert_eq!(blocks.iter().find(|b| b["type"] == "file_search_call").unwrap()["id"], "fs_1");
+}
+
+#[laravel::test(app = stateless_app)]
+async fn streaming_tool_follow_up_echoes_encrypted_reasoning_back_inline(_app: Application) {
+    let http = client::fake().with(
+        "api.openai.com/*",
+        client::sequence()
+            .push(openai::sse_response(&[
+                openai::response_created(),
+                json!({"type": "response.output_item.done", "item": {"type": "reasoning", "id": "rs_1", "summary": [], "encrypted_content": "enc-blob-1"}}),
+                openai::output_item_added("fc_1", "call_1", "FixedNumberGenerator"),
+                openai::function_call_arguments_delta("fc_1", "{}"),
+                openai::function_call_arguments_done("fc_1", "{}"),
+                openai::response_completed(10, 5, 0, 0, 0, Some(json!([
+                    {"type": "reasoning", "id": "rs_1", "summary": [], "encrypted_content": "enc-blob-1"},
+                    {"type": "function_call", "status": "completed", "id": "fc_1", "call_id": "call_1", "name": "FixedNumberGenerator", "arguments": "{}"},
+                ]))),
+            ]))
+            .push(openai::sse_response(&[
+                json!({"type": "response.created", "response": {"id": "resp_2", "model": "gpt-5.4", "status": "in_progress", "output": []}}),
+                openai::output_text_delta("Done"),
+                openai::output_text_done("Done"),
+                openai::response_completed(20, 10, 0, 0, 0, None),
+            ])),
+    );
+
+    let mut response = ProviderOptionsWithToolsAgent.stream("Generate a number").provider("openai").await.unwrap();
+    response.collect_events().await.unwrap();
+
+    let sent = http.sent();
+    assert_eq!(sent.len(), 2);
+
+    let follow_up = body(&sent[1]);
+    assert!(follow_up.get("previous_response_id").is_none());
+    assert_eq!(follow_up["store"], false);
+    assert!(includes_encrypted_reasoning(&follow_up));
+
+    let input = input(&sent[1]);
+    assert!(
+        input.iter().any(|i| i["type"] == "reasoning" && i["id"] == "rs_1" && i["encrypted_content"] == "enc-blob-1"),
+        "streamed reasoning block with encrypted_content round-tripped"
+    );
+    assert!(input.iter().any(|i| i["type"] == "function_call" && i["call_id"] == "call_1"), "streamed function call resent");
+    assert!(input.iter().any(|i| i["type"] == "function_call_output" && i["call_id"] == "call_1"), "streamed tool result included");
 }

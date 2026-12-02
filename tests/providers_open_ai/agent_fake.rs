@@ -1,5 +1,4 @@
 //! Ported from tests/Feature/Providers/OpenAi/AgentFakeTest.php.
-//! The streaming case is ported with streaming.
 
 use laravel::testing::prelude::*;
 use laravel_ai_rs::Promptable;
@@ -43,4 +42,14 @@ async fn openai_agent_fake_records_prompts(_app: Application) {
 
     fake.assert_prompted("Hello");
     fake.assert_not_prompted("Goodbye");
+}
+
+#[laravel::test(app = openai::app)]
+async fn openai_agent_stream_can_be_faked(_app: Application) {
+    let _fake = OpenAiAgent::fake(["Streamed response"]);
+
+    let mut response = OpenAiAgent.stream("Hello").await.unwrap();
+    response.each(|_| true).await.unwrap();
+
+    assert_eq!(response.streamed().unwrap().text, "Streamed response");
 }

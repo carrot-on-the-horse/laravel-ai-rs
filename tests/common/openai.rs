@@ -181,3 +181,13 @@ pub fn response_incomplete(reason: &str, input: u64, output: u64, items: Option<
     event["response"]["incomplete_details"] = json!({"reason": reason});
     event
 }
+
+/// `openAiReasoningTextItem()`.
+pub fn reasoning_text_item(id: &str, texts: &[&str]) -> Value {
+    json!({
+        "type": "reasoning",
+        "id": id,
+        "summary": [],
+        "content": texts.iter().map(|text| json!({"type": "reasoning_text", "text": text})).collect::<Vec<_>>(),
+    })
+}
