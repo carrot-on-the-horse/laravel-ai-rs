@@ -100,6 +100,51 @@ impl Provider {
         Err(crate::Error::invalid(format!("Provider [{}] only supports text embeddings inputs.", self.driver())))
     }
 
+    pub fn default_image_model(&self) -> String {
+        if let Some(model) = self.config.get("models").and_then(|m| m.pointer("/image/default")).and_then(Value::as_str) {
+            return model.to_string();
+        }
+        match self.driver() {
+            "openai" | "azure" => "gpt-image-2.5-flare",
+            "gemini" => "gemini-3.1-flash-image",
+            _ => "",
+        }
+        .to_string()
+    }
+
+    /// PHP's `defaultImageOptions()`: the size and quality in the provider's own terms.
+    pub fn default_image_options(&self, size: Option<&str>, quality: Option<&str>) -> Map<String, Value> {
+        let mut options = Map::new();
+        match self.driver() {
+            "gemini" => {
+                let image_size = match quality {
+                    Some("medium" | "2K") => "2K",
+                    Some("high" | "4K") => "4K",
+                    _ => "1K",
+                };
+                options.insert("image_size".into(), image_size.into());
+                if let Some(size) = size.filter(|s| !s.is_empty()) {
+                    options.insert("aspect_ratio".into(), size.into());
+                }
+            }
+            _ => {
+                let size = size.map(|size| match size {
+                    "1:1" => "1024x1024",
+                    "2:3" => "1024x1536",
+                    "3:2" => "1536x1024",
+                    other => other,
+                });
+                if let Some(size) = size.filter(|s| !s.is_empty()) {
+                    options.insert("size".into(), size.into());
+                }
+                if let Some(quality) = quality.filter(|q| !q.is_empty()) {
+                    options.insert("quality".into(), quality.into());
+                }
+            }
+        }
+        options
+    }
+
     pub fn key(&self) -> Option<&str> {
         self.config.get("key").and_then(Value::as_str)
     }

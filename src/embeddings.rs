@@ -13,6 +13,7 @@ use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 
 use crate::agent::ProviderSelection;
+use crate::provider_options::ForProvider;
 use crate::files::{File, FileKind, FileSource};
 use crate::manager::AiManager;
 use crate::providers::Provider;
@@ -156,29 +157,6 @@ pub trait EmbeddingGateway: Send + Sync {
         timeout: u64,
         provider_options: &Map<String, Value>,
     ) -> Result<EmbeddingsResponse, Error>;
-}
-
-type ResolveForProvider = dyn Fn(&Provider) -> Option<Value> + Send + Sync;
-
-#[derive(Clone, Default)]
-enum ForProvider {
-    #[default]
-    None,
-    Fixed(Map<String, Value>),
-    Resolved(Arc<ResolveForProvider>),
-}
-
-impl ForProvider {
-    fn resolve(&self, provider: &Provider) -> Map<String, Value> {
-        match self {
-            ForProvider::None => Map::new(),
-            ForProvider::Fixed(map) => map.clone(),
-            ForProvider::Resolved(resolve) => match resolve(provider) {
-                Some(Value::Object(map)) => map,
-                _ => Map::new(),
-            },
-        }
-    }
 }
 
 /// PHP's `Embeddings` facade.

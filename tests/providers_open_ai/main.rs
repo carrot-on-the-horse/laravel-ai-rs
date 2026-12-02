@@ -8,6 +8,8 @@ mod base_url;
 mod embedding;
 mod encrypted_reasoning;
 mod error_handling;
+mod image_edit;
+mod image_generation;
 mod message_mapping;
 mod provider_options;
 mod provider_tool_calls;

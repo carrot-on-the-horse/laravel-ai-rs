@@ -24,3 +24,11 @@ pub(crate) fn embedding_gateway(driver: &str) -> Option<Arc<dyn EmbeddingGateway
         _ => None,
     }
 }
+
+pub(crate) fn image_gateway(driver: &str) -> Option<Arc<dyn crate::image::ImageGateway>> {
+    match driver {
+        "openai" => Some(Arc::new(crate::gateway::openai::OpenAiGateway::new())),
+        "gemini" => Some(Arc::new(crate::gateway::gemini::GeminiGateway::new())),
+        _ => None,
+    }
+}

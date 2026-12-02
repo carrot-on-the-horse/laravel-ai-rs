@@ -5,6 +5,8 @@ use std::sync::Arc;
 
 use serde_json::{Map, Value};
 
+use crate::providers::Provider;
+
 /// A closure from a provider's driver name to its options.
 pub type ResolveOptions = dyn Fn(&str) -> Map<String, Value> + Send + Sync;
 
@@ -50,5 +52,30 @@ pub(crate) fn object(value: Value) -> Map<String, Value> {
     match value {
         Value::Object(map) => map,
         _ => Map::new(),
+    }
+}
+
+/// Options or headers for a request, fixed or resolved for each provider tried (PHP's
+/// `ResolvesProviderOptions`).
+pub(crate) type ResolveForProvider = dyn Fn(&Provider) -> Option<Value> + Send + Sync;
+
+#[derive(Clone, Default)]
+pub(crate) enum ForProvider {
+    #[default]
+    None,
+    Fixed(Map<String, Value>),
+    Resolved(Arc<ResolveForProvider>),
+}
+
+impl ForProvider {
+    pub(crate) fn resolve(&self, provider: &Provider) -> Map<String, Value> {
+        match self {
+            ForProvider::None => Map::new(),
+            ForProvider::Fixed(map) => map.clone(),
+            ForProvider::Resolved(resolve) => match resolve(provider) {
+                Some(Value::Object(map)) => map,
+                _ => Map::new(),
+            },
+        }
     }
 }

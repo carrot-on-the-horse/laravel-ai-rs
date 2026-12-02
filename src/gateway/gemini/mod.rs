@@ -168,3 +168,80 @@ async fn map_embedding_input(input: &crate::embeddings::EmbeddingInput) -> Resul
         }
     })
 }
+
+#[async_trait::async_trait]
+impl crate::image::ImageGateway for GeminiGateway {
+    /// PHP's `GeminiGateway::generateImage()`: an interaction asking for an image response.
+    async fn generate_image(
+        &self,
+        provider: &Provider,
+        model: &str,
+        prompt: &str,
+        attachments: &[crate::files::File],
+        size: Option<&str>,
+        quality: Option<&str>,
+        timeout: Option<u64>,
+        provider_options: &serde_json::Map<String, Value>,
+    ) -> Result<crate::image::ImageResponse, Error> {
+        let mut input = vec![serde_json::json!({"type": "text", "text": prompt})];
+        for attachment in attachments {
+            input.push(attachments::map_attachment(attachment).await?);
+        }
+
+        let image_options = provider.default_image_options(size, quality);
+        let mut response_format = provider_options.get("response_format").and_then(Value::as_object).cloned().unwrap_or_default();
+        response_format.insert("type".into(), "image".into());
+        response_format.extend(image_options);
+
+        let mut body = serde_json::Map::new();
+        body.insert("store".into(), false.into());
+        body.extend(provider_options.clone());
+        body.insert("model".into(), model.into());
+        body.insert("input".into(), input.into());
+        body.insert("response_format".into(), Value::Object(response_format));
+
+        let http = Self::client(provider, Some(timeout.unwrap_or(120))).post("interactions").json(&body);
+        let response = with_error_handling(self, provider.name(), http).await?;
+        let data: Value = response.json().map_err(Error::Request)?;
+
+        let images = output_blocks(&data, "image")
+            .into_iter()
+            .map(|block| {
+                crate::image::GeneratedImage::new(
+                    block.get("data").and_then(Value::as_str).unwrap_or_default(),
+                    Some(block.get("mime_type").and_then(Value::as_str).unwrap_or("image/png")),
+                )
+            })
+            .collect();
+        let text = response::extract_usage(&data);
+        let usage = data.get("usage").cloned().unwrap_or_default();
+        let usage = crate::image::ImageUsage {
+            input_tokens: text.input_tokens,
+            output_tokens: text.output_tokens,
+            cache_read_input_tokens: text.cache_read_input_tokens,
+            cache_write_input_tokens: text.cache_write_input_tokens,
+            reasoning_tokens: text.reasoning_tokens,
+            image_input_tokens: modality_tokens(usage.get("input_tokens_by_modality"), "IMAGE"),
+            image_output_tokens: modality_tokens(usage.get("output_tokens_by_modality"), "IMAGE"),
+        };
+        Ok(crate::image::ImageResponse::new(images, usage, crate::responses::data::Meta::new(provider.name(), model)).with_raw_response(&response))
+    }
+}
+
+/// The content blocks of a type, with data, across every step of an interaction.
+pub(crate) fn output_blocks(data: &Value, ty: &str) -> Vec<Value> {
+    response::steps_of(data)
+        .iter()
+        .flat_map(|step| step.get("content").and_then(Value::as_array).cloned().unwrap_or_default())
+        .filter(|block| block.get("type").and_then(Value::as_str) == Some(ty) && block.get("data").is_some_and(|d| !d.is_null()))
+        .collect()
+}
+
+/// The token count Gemini reported for a modality.
+pub(crate) fn modality_tokens(details: Option<&Value>, modality: &str) -> Option<u64> {
+    details?
+        .as_array()?
+        .iter()
+        .find(|d| d.get("modality").and_then(Value::as_str).is_some_and(|m| m.eq_ignore_ascii_case(modality)))
+        .and_then(|d| d.get("tokens").and_then(Value::as_u64))
+}

@@ -5,6 +5,7 @@ mod common;
 
 mod agent_fake;
 mod error_handling;
+mod image_generation;
 mod base_url;
 mod embedding;
 mod provider_options;

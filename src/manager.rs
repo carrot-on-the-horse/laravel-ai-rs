@@ -6,6 +6,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 use crate::config::AiConfig;
+use crate::image::{FakeImageGateway, ImagePrompt};
 use crate::embeddings::{EmbeddingsPrompt, FakeEmbeddingGateway};
 use crate::gateway::TextGateway;
 use crate::gateway::fake::FakeTextGateway;
@@ -21,6 +22,8 @@ pub struct AiState {
     recorded_prompts: Mutex<Vec<AgentPrompt>>,
     embeddings_fake: Mutex<Option<Arc<FakeEmbeddingGateway>>>,
     recorded_embeddings: Mutex<Vec<EmbeddingsPrompt>>,
+    images_fake: Mutex<Option<Arc<FakeImageGateway>>>,
+    recorded_images: Mutex<Vec<ImagePrompt>>,
 }
 
 #[derive(Clone)]
@@ -103,5 +106,23 @@ impl AiManager {
 
     pub fn recorded_embeddings(&self) -> Vec<EmbeddingsPrompt> {
         self.state().recorded_embeddings.lock().unwrap().clone()
+    }
+
+    pub fn fake_images(&self, gateway: FakeImageGateway) -> Arc<FakeImageGateway> {
+        let gateway = Arc::new(gateway);
+        *self.state().images_fake.lock().unwrap() = Some(gateway.clone());
+        gateway
+    }
+
+    pub fn images_fake(&self) -> Option<Arc<FakeImageGateway>> {
+        self.state().images_fake.lock().unwrap().clone()
+    }
+
+    pub fn record_image(&self, prompt: ImagePrompt) {
+        self.state().recorded_images.lock().unwrap().push(prompt);
+    }
+
+    pub fn recorded_images(&self) -> Vec<ImagePrompt> {
+        self.state().recorded_images.lock().unwrap().clone()
     }
 }
