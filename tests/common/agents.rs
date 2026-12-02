@@ -86,3 +86,32 @@ impl Agent for AttributeAgent {
         Some("anthropic".into())
     }
 }
+
+/// `#[Strict]`
+pub struct StructuredAgent;
+
+impl Agent for StructuredAgent {
+    fn instructions(&self) -> String {
+        "You are a helpful assistant that uses structured output and knows about periodic table element symbols.".into()
+    }
+
+    fn schema(&self) -> Option<Vec<(String, laravel_ai_rs::json_schema::Type)>> {
+        Some(vec![("symbol".into(), laravel_ai_rs::json_schema::JsonSchema::string().required())])
+    }
+
+    fn strict(&self) -> bool {
+        true
+    }
+}
+
+pub struct EmptySchemaStructuredAgent;
+
+impl Agent for EmptySchemaStructuredAgent {
+    fn instructions(&self) -> String {
+        "You are a helpful assistant.".into()
+    }
+
+    fn schema(&self) -> Option<Vec<(String, laravel_ai_rs::json_schema::Type)>> {
+        Some(vec![])
+    }
+}

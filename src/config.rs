@@ -1,0 +1,90 @@
+//! The `ai` configuration section: PHP's `config/ai.php`, read from the same environment variables.
+
+use indexmap::IndexMap;
+use laravel::config::Env;
+use serde_json::{Map, Value, json};
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct AiConfig {
+    pub default: String,
+    pub default_for_images: String,
+    pub default_for_audio: String,
+    pub default_for_transcription: String,
+    pub default_for_embeddings: String,
+    pub default_for_reranking: String,
+    pub default_for_classification: String,
+    /// Each provider's settings, keyed by name, as in `ai.providers`.
+    pub providers: IndexMap<String, Map<String, Value>>,
+}
+
+impl Default for AiConfig {
+    fn default() -> Self {
+        Self::from_lookup(|_| None)
+    }
+}
+
+impl AiConfig {
+    pub fn from_env(env: &Env) -> Self {
+        Self::from_lookup(|key| env.get::<String>(key))
+    }
+
+    pub fn from_lookup(get: impl Fn(&str) -> Option<String>) -> Self {
+        let env = |key: &str, default: Value| get(key).map(Value::String).unwrap_or(default);
+        let mut providers = IndexMap::new();
+        let mut add = |name: &str, settings: Value| {
+            let Value::Object(mut settings) = settings else { unreachable!() };
+            settings.insert("name".into(), name.into());
+            providers.insert(name.to_string(), settings);
+        };
+        add("anthropic", json!({"driver": "anthropic", "key": env("ANTHROPIC_API_KEY", Value::Null), "url": env("ANTHROPIC_URL", "https://api.anthropic.com/v1".into())}));
+        add("azure", json!({
+            "driver": "azure", "key": env("AZURE_OPENAI_API_KEY", Value::Null), "url": env("AZURE_OPENAI_URL", Value::Null),
+            "api_version": env("AZURE_OPENAI_API_VERSION", "2025-04-01-preview".into()),
+            "deployment": env("AZURE_OPENAI_DEPLOYMENT", "gpt-6.2-sol".into()),
+            "embedding_deployment": env("AZURE_OPENAI_EMBEDDING_DEPLOYMENT", "text-embedding-3-small".into()),
+            "image_deployment": env("AZURE_OPENAI_IMAGE_DEPLOYMENT", "gpt-image-2.5-flare".into()),
+            "store": env("AZURE_OPENAI_STORE", true.into()),
+        }));
+        add("bedrock", json!({
+            "driver": "bedrock", "region": env("AWS_BEDROCK_REGION", "us-east-1".into()), "key": env("AWS_BEARER_TOKEN_BEDROCK", Value::Null),
+            "access_key_id": env("AWS_ACCESS_KEY_ID", Value::Null), "secret_access_key": env("AWS_SECRET_ACCESS_KEY", Value::Null),
+            "session_token": env("AWS_SESSION_TOKEN", Value::Null), "use_default_credential_provider": env("AWS_USE_DEFAULT_CREDENTIALS", true.into()),
+        }));
+        add("cohere", json!({"driver": "cohere", "key": env("COHERE_API_KEY", Value::Null)}));
+        add("deepseek", json!({"driver": "deepseek", "key": env("DEEPSEEK_API_KEY", Value::Null)}));
+        add("eleven", json!({"driver": "eleven", "key": env("ELEVENLABS_API_KEY", Value::Null)}));
+        add("gemini", json!({"driver": "gemini", "key": env("GEMINI_API_KEY", Value::Null), "url": env("GEMINI_URL", "https://generativelanguage.googleapis.com/v1beta/".into())}));
+        add("groq", json!({"driver": "groq", "key": env("GROQ_API_KEY", Value::Null)}));
+        add("jina", json!({"driver": "jina", "key": env("JINA_API_KEY", Value::Null)}));
+        add("laravel-cloud", json!({"driver": "laravel-cloud", "key": env("LARAVEL_CLOUD_MODEL_GATEWAY_API_KEY", Value::Null), "url": env("LARAVEL_CLOUD_MODEL_GATEWAY_URL", "https://gateway.laravel.cloud".into())}));
+        add("mistral", json!({"driver": "mistral", "key": env("MISTRAL_API_KEY", Value::Null)}));
+        add("ollama", json!({"driver": "ollama", "key": env("OLLAMA_API_KEY", "".into()), "url": env("OLLAMA_URL", "http://localhost:11434".into())}));
+        add("openai", json!({"driver": "openai", "key": env("OPENAI_API_KEY", Value::Null), "url": env("OPENAI_URL", "https://api.openai.com/v1".into()), "store": env("OPENAI_STORE", true.into())}));
+        add("openai-compatible", json!({"driver": "openai-compatible", "url": env("OPENAI_COMPATIBLE_URL", Value::Null), "key": env("OPENAI_COMPATIBLE_API_KEY", Value::Null)}));
+        add("open-responses", json!({"driver": "open-responses", "url": env("OPEN_RESPONSES_URL", Value::Null), "key": env("OPEN_RESPONSES_API_KEY", Value::Null)}));
+        add("openrouter", json!({"driver": "openrouter", "key": env("OPENROUTER_API_KEY", Value::Null)}));
+        add("typesafe", json!({"driver": "typesafe", "key": env("TYPESAFE_API_KEY", Value::Null)}));
+        add("voyageai", json!({"driver": "voyageai", "key": env("VOYAGEAI_API_KEY", Value::Null)}));
+        add("xai", json!({"driver": "xai", "key": env("XAI_API_KEY", Value::Null)}));
+
+        Self {
+            default: "openai".into(),
+            default_for_images: "gemini".into(),
+            default_for_audio: "openai".into(),
+            default_for_transcription: "openai".into(),
+            default_for_embeddings: "openai".into(),
+            default_for_reranking: "cohere".into(),
+            default_for_classification: "typesafe".into(),
+            providers,
+        }
+    }
+
+    /// A provider's settings, for tests and overrides: `config.provider_mut("openai")["key"] = ...`.
+    pub fn provider_mut(&mut self, name: &str) -> &mut Map<String, Value> {
+        self.providers.entry(name.to_string()).or_insert_with(|| {
+            let mut settings = Map::new();
+            settings.insert("name".into(), name.into());
+            settings
+        })
+    }
+}

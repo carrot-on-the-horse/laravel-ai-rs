@@ -1,0 +1,86 @@
+//! PHP's `AiManager`: resolves configured providers and holds test fakes.
+//! One instance lives in each application, so fakes never leak between tests.
+
+use std::any::TypeId;
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
+
+use crate::config::AiConfig;
+use crate::gateway::TextGateway;
+use crate::gateway::fake::FakeTextGateway;
+use crate::prompt::AgentPrompt;
+use crate::providers::{Provider, UnsupportedGateway};
+use crate::Error;
+
+/// Fakes and recorded prompts. It is registered as a configuration section, so each
+/// application (and so each test) has its own, reachable from synchronous helpers.
+#[derive(Default)]
+pub struct AiState {
+    fake_agents: Mutex<HashMap<TypeId, Arc<FakeTextGateway>>>,
+    recorded_prompts: Mutex<Vec<AgentPrompt>>,
+}
+
+#[derive(Clone)]
+pub struct AiManager {
+    config: Arc<laravel::config::Config>,
+}
+
+impl AiManager {
+    /// The manager of the running application.
+    #[track_caller]
+    pub fn current() -> AiManager {
+        AiManager { config: laravel::config() }
+    }
+
+    fn state(&self) -> &AiState {
+        self.config.section::<AiState>()
+    }
+
+    pub fn config(&self) -> &AiConfig {
+        self.config.section::<AiConfig>()
+    }
+
+    /// A configured provider by name, with its driver's gateway.
+    pub fn text_provider(&self, name: &str) -> Result<Arc<Provider>, Error> {
+        let Some(settings) = self.config().providers.get(name) else {
+            return Err(Error::invalid(format!("AI provider [{name}] is not defined.")));
+        };
+        let driver = settings.get("driver").and_then(|d| d.as_str()).unwrap_or(name).to_string();
+        let gateway: Arc<dyn TextGateway> = crate::drivers::text_gateway(&driver, settings)
+            .unwrap_or_else(|| Arc::new(UnsupportedGateway(driver.clone())));
+        Ok(Arc::new(Provider::new(settings.clone(), gateway)))
+    }
+
+    /// The provider an agent prompt runs on: faked agents get their fake gateway.
+    pub fn text_provider_for(&self, agent: TypeId, name: &str) -> Result<Arc<Provider>, Error> {
+        let provider = self.text_provider(name)?;
+        Ok(match self.state().fake_agents.lock().unwrap().get(&agent) {
+            Some(fake) => Arc::new(provider.with_gateway(fake.clone())),
+            None => provider,
+        })
+    }
+
+    pub fn fake_agent(&self, agent: TypeId, gateway: FakeTextGateway) -> Arc<FakeTextGateway> {
+        let gateway = Arc::new(gateway);
+        self.state().fake_agents.lock().unwrap().insert(agent, gateway.clone());
+        gateway
+    }
+
+    pub fn has_fake_gateway_for(&self, agent: TypeId) -> bool {
+        self.state().fake_agents.lock().unwrap().contains_key(&agent)
+    }
+
+    pub fn record_prompt(&self, prompt: AgentPrompt) {
+        self.state().recorded_prompts.lock().unwrap().push(prompt);
+    }
+
+    pub fn recorded_prompts(&self, agent: TypeId) -> Vec<AgentPrompt> {
+        self.state().recorded_prompts
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|p| p.agent.agent_type_id() == agent)
+            .cloned()
+            .collect()
+    }
+}

@@ -71,6 +71,11 @@ pub trait Agent: Send + Sync + 'static {
         short_type_name::<Self>()
     }
 
+    #[doc(hidden)]
+    fn agent_type_id(&self) -> std::any::TypeId {
+        std::any::TypeId::of::<Self>()
+    }
+
     /// `Conversational::messages()`: prior conversation to send before the prompt.
     fn messages(&self) -> Vec<Message> {
         Vec::new()
