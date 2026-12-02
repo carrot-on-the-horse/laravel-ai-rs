@@ -198,7 +198,7 @@ impl Processor {
 
         match ty {
             "error" => {
-                let usage = self.usage.clone().or_else(|| {
+                let usage = self.usage.or_else(|| {
                     (!self.message_usage.is_empty()).then(|| extract_usage(Some(&Value::Object(self.message_usage.clone()))))
                 });
                 out.push(
