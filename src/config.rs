@@ -17,6 +17,33 @@ pub struct AiConfig {
     pub providers: IndexMap<String, Map<String, Value>>,
     /// `ai.remote_files`: how remote file attachments are fetched.
     pub remote_files: RemoteFiles,
+    /// `ai.caching`.
+    pub caching: Caching,
+}
+
+/// `ai.caching`.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Caching {
+    pub embeddings: EmbeddingsCaching,
+}
+
+/// `ai.caching.embeddings`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct EmbeddingsCaching {
+    /// Whether embeddings are cached unless a request says otherwise.
+    pub cache: bool,
+    /// The cache store, or the default store when `None`.
+    pub store: Option<String>,
+    /// How long entries live, in seconds.
+    pub seconds: u64,
+    /// Whether each input is cached under its own key.
+    pub individually: bool,
+}
+
+impl Default for EmbeddingsCaching {
+    fn default() -> Self {
+        Self { cache: false, store: None, seconds: 60 * 60 * 24 * 30, individually: true }
+    }
 }
 
 /// `ai.remote_files`.
@@ -94,6 +121,7 @@ impl AiConfig {
             default_for_classification: "typesafe".into(),
             providers,
             remote_files: RemoteFiles::default(),
+            caching: Caching::default(),
         }
     }
 

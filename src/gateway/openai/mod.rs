@@ -80,3 +80,38 @@ impl TextGateway for OpenAiGateway {
         stream::stream_step(self, invocation_id, request)
     }
 }
+
+#[async_trait::async_trait]
+impl crate::embeddings::EmbeddingGateway for OpenAiGateway {
+    /// PHP's `OpenAiGateway::generateEmbeddings()`.
+    async fn generate_embeddings(
+        &self,
+        provider: &Provider,
+        model: &str,
+        inputs: &[crate::embeddings::EmbeddingInput],
+        dimensions: u32,
+        timeout: u64,
+        provider_options: &serde_json::Map<String, Value>,
+    ) -> Result<crate::embeddings::EmbeddingsResponse, Error> {
+        let mut body = provider_options.clone();
+        body.insert("model".into(), model.into());
+        body.insert("input".into(), inputs.iter().filter_map(crate::embeddings::EmbeddingInput::as_text).collect::<Vec<_>>().into());
+        body.insert("dimensions".into(), dimensions.into());
+
+        let request = Self::client(provider, Some(timeout)).post("embeddings").json(&body);
+        let response = crate::gateway::http::with_error_handling(self, provider.name(), request).await?;
+        let data: Value = response.json().map_err(Error::Request)?;
+
+        let mut items: Vec<&Value> = data.get("data").and_then(Value::as_array).into_iter().flatten().collect();
+        items.sort_by_key(|item| item.get("index").and_then(Value::as_u64).unwrap_or(0));
+        let embeddings =
+            items.iter().map(|item| item.get("embedding").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_f64).collect()).collect();
+
+        Ok(crate::embeddings::EmbeddingsResponse::new(
+            embeddings,
+            crate::responses::data::Usage { input_tokens: data.pointer("/usage/prompt_tokens").and_then(Value::as_u64).unwrap_or(0), output_tokens: 0 },
+            crate::responses::data::Meta::new(provider.name(), model),
+        )
+        .with_raw_response(&response))
+    }
+}

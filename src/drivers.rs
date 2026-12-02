@@ -4,6 +4,7 @@ use std::sync::Arc;
 
 use serde_json::{Map, Value};
 
+use crate::embeddings::EmbeddingGateway;
 use crate::gateway::TextGateway;
 
 pub(crate) fn text_gateway(driver: &str, _settings: &Map<String, Value>) -> Option<Arc<dyn TextGateway>> {
@@ -11,6 +12,15 @@ pub(crate) fn text_gateway(driver: &str, _settings: &Map<String, Value>) -> Opti
         "openai" => Some(Arc::new(crate::gateway::openai::OpenAiGateway::new())),
         "anthropic" => Some(Arc::new(crate::gateway::anthropic::AnthropicGateway::new())),
         "gemini" => Some(Arc::new(crate::gateway::gemini::GeminiGateway::new())),
+        _ => None,
+    }
+}
+
+pub(crate) fn embedding_gateway(driver: &str) -> Option<Arc<dyn EmbeddingGateway>> {
+    match driver {
+        "openai" => Some(Arc::new(crate::gateway::openai::OpenAiGateway::new())),
+        "gemini" => Some(Arc::new(crate::gateway::gemini::GeminiGateway::new())),
+        "cohere" => Some(Arc::new(crate::gateway::cohere::CohereGateway)),
         _ => None,
     }
 }

@@ -5,6 +5,7 @@ pub mod anonymous_agent;
 pub mod approvals;
 pub mod config;
 mod drivers;
+pub mod embeddings;
 pub mod error;
 pub mod files;
 pub mod gateway;
@@ -29,6 +30,7 @@ pub mod tool_choice;
 
 pub use agent::Agent;
 pub use anonymous_agent::{AnonymousAgent, agent};
+pub use embeddings::Embeddings;
 pub use error::Error;
 pub use lab::Lab;
 pub use promptable::Promptable;

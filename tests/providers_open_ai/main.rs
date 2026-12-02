@@ -5,6 +5,7 @@ mod common;
 
 mod agent_fake;
 mod base_url;
+mod embedding;
 mod encrypted_reasoning;
 mod error_handling;
 mod message_mapping;

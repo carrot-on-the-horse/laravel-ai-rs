@@ -39,6 +39,9 @@ pub enum Error {
     /// without completing the step.
     #[error("{}", .0.as_ref().map_or("The provider ended the stream without completing the step.", |e| e.message.as_str()))]
     Stream(Option<Box<crate::streaming::events::Error>>),
+    /// PHP's `EmbeddingsCountMismatchException`.
+    #[error("Provider returned {actual} embeddings for {expected} inputs.")]
+    EmbeddingsCountMismatch { expected: usize, actual: usize },
     /// PHP's `RequestException`: the provider answered with an error status, or the request
     /// could not be sent.
     #[error(transparent)]

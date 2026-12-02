@@ -91,3 +91,80 @@ impl TextGateway for GeminiGateway {
         stream::stream_step(self, invocation_id, request)
     }
 }
+
+#[async_trait::async_trait]
+impl crate::embeddings::EmbeddingGateway for GeminiGateway {
+    /// PHP's `GeminiGateway::generateEmbeddings()`: one `batchEmbedContents` request per call.
+    async fn generate_embeddings(
+        &self,
+        provider: &Provider,
+        model: &str,
+        inputs: &[crate::embeddings::EmbeddingInput],
+        dimensions: u32,
+        timeout: u64,
+        provider_options: &serde_json::Map<String, Value>,
+    ) -> Result<crate::embeddings::EmbeddingsResponse, Error> {
+        let model = model.strip_prefix("models/").unwrap_or(model);
+        let mut options = provider_options.clone();
+        options.remove("output_dimensionality");
+
+        let mut requests = Vec::new();
+        for input in inputs {
+            let mut request = options.clone();
+            request.insert("model".into(), format!("models/{model}").into());
+            request.insert("content".into(), serde_json::json!({"parts": [map_embedding_input(input).await?]}));
+            request.insert("outputDimensionality".into(), dimensions.into());
+            requests.push(Value::Object(request));
+        }
+
+        let http = Self::client(provider, Some(timeout))
+            .post(format!("models/{model}:batchEmbedContents"))
+            .json(serde_json::json!({"requests": requests}));
+        let response = with_error_handling(self, provider.name(), http).await?;
+        let data: Value = response.json().map_err(Error::Request)?;
+
+        let embeddings = data
+            .get("embeddings")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .map(|e| e.get("values").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_f64).collect())
+            .collect();
+        Ok(crate::embeddings::EmbeddingsResponse::new(
+            embeddings,
+            crate::responses::data::Usage {
+                input_tokens: data.pointer("/usageMetadata/promptTokenCount").and_then(Value::as_u64).unwrap_or(0),
+                output_tokens: 0,
+            },
+            crate::responses::data::Meta::new(provider.name(), model),
+        )
+        .with_raw_response(&response))
+    }
+}
+
+/// PHP's `mapEmbeddingInput()`: the embeddings endpoint predates the Interactions API and
+/// still takes content parts.
+async fn map_embedding_input(input: &crate::embeddings::EmbeddingInput) -> Result<Value, Error> {
+    let file = match input {
+        crate::embeddings::EmbeddingInput::Text(text) => return Ok(serde_json::json!({"text": text})),
+        crate::embeddings::EmbeddingInput::File(file) => file,
+    };
+    let block = attachments::map_attachment(file).await?;
+    let mime = block.get("mime_type").filter(|m| !m.is_null()).cloned();
+    let mut part = serde_json::Map::new();
+    if let Some(mime) = mime {
+        part.insert("mimeType".into(), mime);
+    }
+    Ok(match block.get("uri") {
+        Some(uri) => {
+            part.insert("fileUri".into(), uri.clone());
+            serde_json::json!({"fileData": part})
+        }
+        None => {
+            if let Some(data) = block.get("data").filter(|d| !d.is_null()) {
+                part.insert("data".into(), data.clone());
+            }
+            serde_json::json!({"inlineData": part})
+        }
+    })
+}

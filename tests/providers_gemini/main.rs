@@ -6,6 +6,7 @@ mod common;
 mod agent_fake;
 mod error_handling;
 mod base_url;
+mod embedding;
 mod provider_options;
 mod provider_tool_calls;
 mod raw_response;

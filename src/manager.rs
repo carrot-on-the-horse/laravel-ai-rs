@@ -6,6 +6,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 use crate::config::AiConfig;
+use crate::embeddings::{EmbeddingsPrompt, FakeEmbeddingGateway};
 use crate::gateway::TextGateway;
 use crate::gateway::fake::FakeTextGateway;
 use crate::prompt::AgentPrompt;
@@ -18,6 +19,8 @@ use crate::Error;
 pub struct AiState {
     fake_agents: Mutex<HashMap<TypeId, Arc<FakeTextGateway>>>,
     recorded_prompts: Mutex<Vec<AgentPrompt>>,
+    embeddings_fake: Mutex<Option<Arc<FakeEmbeddingGateway>>>,
+    recorded_embeddings: Mutex<Vec<EmbeddingsPrompt>>,
 }
 
 #[derive(Clone)]
@@ -82,5 +85,23 @@ impl AiManager {
             .filter(|p| p.agent.agent_type_id() == agent)
             .cloned()
             .collect()
+    }
+
+    pub fn fake_embeddings(&self, gateway: FakeEmbeddingGateway) -> Arc<FakeEmbeddingGateway> {
+        let gateway = Arc::new(gateway);
+        *self.state().embeddings_fake.lock().unwrap() = Some(gateway.clone());
+        gateway
+    }
+
+    pub fn embeddings_fake(&self) -> Option<Arc<FakeEmbeddingGateway>> {
+        self.state().embeddings_fake.lock().unwrap().clone()
+    }
+
+    pub fn record_embeddings(&self, prompt: EmbeddingsPrompt) {
+        self.state().recorded_embeddings.lock().unwrap().push(prompt);
+    }
+
+    pub fn recorded_embeddings(&self) -> Vec<EmbeddingsPrompt> {
+        self.state().recorded_embeddings.lock().unwrap().clone()
     }
 }

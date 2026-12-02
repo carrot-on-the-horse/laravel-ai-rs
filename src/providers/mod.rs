@@ -43,6 +43,63 @@ impl Provider {
         Self { config: self.config.clone(), gateway }
     }
 
+    /// The provider with extra request headers, which win over its configured ones.
+    pub fn with_headers(&self, headers: &Map<String, Value>) -> Self {
+        let mut config = self.config.clone();
+        if !headers.is_empty() {
+            let mut merged = config.get("headers").and_then(Value::as_object).cloned().unwrap_or_default();
+            merged.extend(headers.clone());
+            config.insert("headers".into(), Value::Object(merged));
+        }
+        Self { config, gateway: self.gateway.clone() }
+    }
+
+    fn embeddings_setting(&self, key: &str) -> Option<&Value> {
+        self.config.get("models").and_then(|m| m.get("embeddings")).and_then(|e| e.get(key))
+    }
+
+    pub fn default_embeddings_model(&self) -> String {
+        if let Some(model) = self.embeddings_setting("default").and_then(Value::as_str) {
+            return model.to_string();
+        }
+        match self.driver() {
+            "openai" | "azure" => "text-embedding-3-small",
+            "gemini" => "gemini-embedding-2",
+            "cohere" => "embed-v4.0",
+            _ => "",
+        }
+        .to_string()
+    }
+
+    pub fn default_embeddings_dimensions(&self) -> u32 {
+        if let Some(dimensions) = self.embeddings_setting("dimensions").and_then(Value::as_u64) {
+            return dimensions as u32;
+        }
+        match self.driver() {
+            "gemini" => 3072,
+            _ => 1536,
+        }
+    }
+
+    /// PHP's `validateEmbeddingInputs()`: most providers only embed text, and Gemini embeds
+    /// media only with its multimodal models.
+    pub fn validate_embedding_inputs(&self, inputs: &[crate::embeddings::EmbeddingInput], model: &str) -> Result<(), crate::Error> {
+        let has_media = inputs.iter().any(|input| input.as_text().is_none());
+        if !has_media {
+            return Ok(());
+        }
+        if self.driver() == "gemini" {
+            let model = model.strip_prefix("models/").unwrap_or(model);
+            if matches!(model, "gemini-embedding-2" | "gemini-embedding-2-preview") {
+                return Ok(());
+            }
+            return Err(crate::Error::invalid(format!(
+                "Model [{model}] does not support Gemini multimodal embeddings. Use [gemini-embedding-2] or [gemini-embedding-2-preview]."
+            )));
+        }
+        Err(crate::Error::invalid(format!("Provider [{}] only supports text embeddings inputs.", self.driver())))
+    }
+
     pub fn key(&self) -> Option<&str> {
         self.config.get("key").and_then(Value::as_str)
     }

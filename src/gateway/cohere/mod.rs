@@ -1,0 +1,79 @@
+//! PHP's `CohereGateway`. Embeddings are ported; text and reranking come with their tests.
+
+use serde_json::{Map, Value, json};
+
+use crate::embeddings::{EmbeddingGateway, EmbeddingInput, EmbeddingsResponse};
+use crate::gateway::http::{FailoverErrors, create_client, with_error_handling};
+use crate::providers::Provider;
+use crate::responses::data::{Meta, Usage};
+use crate::Error;
+
+#[derive(Debug, Clone, Default)]
+pub struct CohereGateway;
+
+impl FailoverErrors for CohereGateway {}
+
+impl CohereGateway {
+    fn client(provider: &Provider, timeout: u64) -> laravel::http::client::PendingRequest {
+        let url = provider.config().get("url").and_then(Value::as_str).unwrap_or("https://api.cohere.com/v2");
+        create_client(
+            url,
+            &[("Authorization", format!("Bearer {}", provider.key().unwrap_or_default())), ("Content-Type", "application/json".into())],
+            provider.config().get("headers").and_then(Value::as_object),
+            Some(timeout),
+        )
+    }
+}
+
+#[async_trait::async_trait]
+impl EmbeddingGateway for CohereGateway {
+    async fn generate_embeddings(
+        &self,
+        provider: &Provider,
+        model: &str,
+        inputs: &[EmbeddingInput],
+        _dimensions: u32,
+        timeout: u64,
+        provider_options: &Map<String, Value>,
+    ) -> Result<EmbeddingsResponse, Error> {
+        let mut body = json!({"input_type": "search_document", "embedding_types": ["float"]}).as_object().cloned().unwrap_or_default();
+        body.extend(provider_options.clone());
+        body.insert("model".into(), model.into());
+        body.insert("texts".into(), inputs.iter().filter_map(EmbeddingInput::as_text).collect::<Vec<_>>().into());
+
+        let request = Self::client(provider, timeout).post("/embed").json(&body);
+        let response = with_error_handling(self, provider.name(), request).await?;
+        let data: Value = response.json().map_err(Error::Request)?;
+
+        Ok(EmbeddingsResponse::new(
+            parse_embeddings(data.get("embeddings"))?,
+            Usage { input_tokens: data.pointer("/meta/billed_units/input_tokens").and_then(Value::as_u64).unwrap_or(0), output_tokens: 0 },
+            Meta::new(provider.name(), model),
+        )
+        .with_raw_response(&response))
+    }
+}
+
+/// PHP's `parseCohereEmbeddings()`: a bare list of vectors, or the float ones of an object
+/// keyed by embedding type.
+fn parse_embeddings(embeddings: Option<&Value>) -> Result<Vec<Vec<f64>>, Error> {
+    match embeddings {
+        Some(Value::Object(map)) => match map.get("float") {
+            Some(list) => Ok(vectors(list)),
+            None => Err(Error::Ai(format!(
+                "Cohere returned [{}] embeddings, but only float embeddings are supported.",
+                map.keys().cloned().collect::<Vec<_>>().join(", ")
+            ))),
+        },
+        Some(list) => Ok(vectors(list)),
+        None => Ok(Vec::new()),
+    }
+}
+
+pub(crate) fn vectors(list: &Value) -> Vec<Vec<f64>> {
+    list.as_array()
+        .into_iter()
+        .flatten()
+        .map(|vector| vector.as_array().into_iter().flatten().filter_map(Value::as_f64).collect())
+        .collect()
+}
