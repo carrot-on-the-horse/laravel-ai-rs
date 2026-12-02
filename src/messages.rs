@@ -57,6 +57,11 @@ impl Message {
         Message::Assistant(AssistantMessage { content: content.into(), ..Default::default() })
     }
 
+    /// PHP's `new AssistantMessage($content, $toolCalls)`.
+    pub fn assistant_with_tool_calls(content: impl Into<String>, tool_calls: Vec<ToolCall>) -> Self {
+        Message::Assistant(AssistantMessage { content: content.into(), tool_calls, ..Default::default() })
+    }
+
     pub fn tool_results(tool_results: Vec<ToolResult>) -> Self {
         Message::ToolResult(ToolResultMessage { tool_results })
     }

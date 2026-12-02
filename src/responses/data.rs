@@ -153,6 +153,13 @@ impl ToolCall {
         self.result_id = Some(result_id.into());
         self
     }
+
+    /// The reasoning item that preceded this call, as OpenAI reports it.
+    pub fn with_reasoning(mut self, id: impl Into<String>, summary: Value) -> Self {
+        self.reasoning_id = Some(id.into());
+        self.reasoning_summary = Some(summary);
+        self
+    }
 }
 
 /// The outcome of running a tool call.
@@ -174,6 +181,11 @@ pub struct ToolResult {
 impl ToolResult {
     pub fn new(id: impl Into<String>, name: impl Into<String>, arguments: Map<String, Value>, result: impl Into<Value>) -> Self {
         Self { id: id.into(), name: name.into(), arguments, result: result.into(), ..Self::default() }
+    }
+
+    pub fn with_result_id(mut self, result_id: impl Into<String>) -> Self {
+        self.result_id = Some(result_id.into());
+        self
     }
 
     pub fn successful(&self) -> bool {

@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 
-use serde_json::{Map, Value};
+use serde_json::Value;
 
 use super::{StepContext, StepRequest, StepResponse, TextGateway, TextGenerationOptions};
 use crate::Error;
@@ -25,7 +25,7 @@ pub struct LoopInput {
     pub instructions: Option<String>,
     pub messages: Vec<Message>,
     pub tools: Vec<Arc<dyn Tool>>,
-    pub schema: Option<Map<String, Value>>,
+    pub schema: Option<super::SchemaProperties>,
     pub options: Option<TextGenerationOptions>,
     pub timeout: Option<u64>,
 }

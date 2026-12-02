@@ -14,6 +14,28 @@ pub enum Error {
     Schema(#[from] crate::json_schema::SchemaError),
     #[error("{0}")]
     Laravel(laravel::Error),
+    /// PHP's `AiException`, for errors a provider reports in a successful response.
+    #[error("{0}")]
+    Ai(String),
+    /// PHP's `RateLimitedException`.
+    #[error("Application rate limited by AI provider [{0}].")]
+    RateLimited(String),
+    /// PHP's `InsufficientCreditsException`.
+    #[error("AI provider [{0}] has insufficient credits or quota.")]
+    InsufficientCredits(String),
+    /// PHP's `ProviderOverloadedException`.
+    #[error("AI provider [{0}] is overloaded.")]
+    ProviderOverloaded(String),
+    /// PHP's `ProviderConnectionException`.
+    #[error("Could not connect to AI provider [{provider}].")]
+    ProviderConnection { provider: String, source: laravel::http::client::Error },
+    /// PHP's `InvalidApiKeyException`.
+    #[error("Missing or invalid API key for AI provider [{provider}]. {source}")]
+    InvalidApiKey { provider: String, source: laravel::http::client::Error },
+    /// PHP's `RequestException`: the provider answered with an error status, or the request
+    /// could not be sent.
+    #[error(transparent)]
+    Request(#[from] laravel::http::client::Error),
 }
 
 impl Error {
@@ -23,6 +45,17 @@ impl Error {
 
     /// Whether another provider in a failover list should be tried.
     pub fn is_failoverable(&self) -> bool {
-        false
+        matches!(
+            self,
+            Error::RateLimited(_) | Error::InsufficientCredits(_) | Error::ProviderOverloaded(_) | Error::ProviderConnection { .. }
+        )
+    }
+
+    /// The provider's HTTP response, for errors raised from one.
+    pub fn response(&self) -> Option<&laravel::http::client::Response> {
+        match self {
+            Error::Request(error) | Error::InvalidApiKey { source: error, .. } | Error::ProviderConnection { source: error, .. } => error.response(),
+            _ => None,
+        }
     }
 }

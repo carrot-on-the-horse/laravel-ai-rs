@@ -33,7 +33,7 @@ def area(rel):
 def rust_file(rel):
     parts = rel[len("tests/"):-len("Test.php")].split("/")
     if parts[0] == "Feature" and len(parts) > 3 and parts[1] == "Providers":
-        return "tests/providers_%s.rs" % snake(parts[2])
+        return "tests/providers_%s/%s.rs" % (snake(parts[2]), snake(parts[-1]))
     return "tests/%s.rs" % snake(parts[-1])
 
 
@@ -59,12 +59,15 @@ def extract(src):
 
 
 def rust_fns():
+    """(file, fn) pairs for every test function, relative to the crate root."""
     found = set()
     fn_re = re.compile(r"#\[(?:laravel::|tokio::)?test[^\]]*\]\s*(?:#\[[^\]]*\]\s*)*(?:async\s+)?fn\s+(\w+)")
     for dirpath, _, files in os.walk(os.path.join(ROOT, "tests")):
         for f in files:
             if f.endswith(".rs"):
-                found.update(fn_re.findall(open(os.path.join(dirpath, f), encoding="utf-8").read()))
+                path = os.path.join(dirpath, f)
+                rel = os.path.relpath(path, ROOT)
+                found.update((rel, name) for name in fn_re.findall(open(path, encoding="utf-8").read()))
     return found
 
 
@@ -75,7 +78,7 @@ def status():
         for row in csv.DictReader(fh, delimiter="\t"):
             t = totals[row["area"]]
             t[0] += 1
-            t[1] += row["rust_fn"] in have
+            t[1] += (row["rust_file"], row["rust_fn"]) in have
     done = sum(t[1] for t in totals.values())
     total = sum(t[0] for t in totals.values())
     for a, (n, ok) in sorted(totals.items()):

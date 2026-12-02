@@ -3,9 +3,15 @@
 use std::sync::Arc;
 
 use laravel_ai_rs::agent::ProviderSelection;
-use laravel_ai_rs::{Agent, Tool, ToolChoice};
+use laravel_ai_rs::json_schema::{JsonSchema, Type};
+use laravel_ai_rs::{Agent, Lab, Tool, ToolChoice};
+use serde_json::{Map, Value, json};
 
-use super::tools::{NamedTool, RandomNumberGenerator};
+use super::tools::{FixedNumberGenerator, NamedTool, RandomNumberGenerator};
+
+fn options(value: Value) -> Option<Map<String, Value>> {
+    value.as_object().cloned()
+}
 
 #[derive(Default)]
 pub struct AssistantAgent;
@@ -113,5 +119,152 @@ impl Agent for EmptySchemaStructuredAgent {
 
     fn schema(&self) -> Option<Vec<(String, laravel_ai_rs::json_schema::Type)>> {
         Some(vec![])
+    }
+}
+
+pub struct NestedStructuredAgent;
+
+impl Agent for NestedStructuredAgent {
+    fn instructions(&self) -> String {
+        "You are a helpful assistant that knows about periodic table elements.".into()
+    }
+
+    fn schema(&self) -> Option<Vec<(String, Type)>> {
+        Some(vec![(
+            "elements".into(),
+            JsonSchema::array().required().items(JsonSchema::object([
+                ("atomicNumber", JsonSchema::integer().required()),
+                ("symbol", JsonSchema::string().required()),
+            ])),
+        )])
+    }
+}
+
+#[derive(Default)]
+pub struct ToolUsingAgent {
+    pub fixed: bool,
+    pub tool_throws_exception: bool,
+}
+
+impl ToolUsingAgent {
+    pub fn fixed() -> Self {
+        Self { fixed: true, tool_throws_exception: false }
+    }
+}
+
+impl Agent for ToolUsingAgent {
+    fn instructions(&self) -> String {
+        "You are a helpful assistant that uses structured output and generates random numbers using the tool available to you. Always use the tool to get a cryptographically secure random number.".into()
+    }
+
+    fn tools(&self) -> Vec<Arc<dyn Tool>> {
+        if self.fixed {
+            vec![Arc::new(FixedNumberGenerator { throws_exception: self.tool_throws_exception })]
+        } else {
+            vec![Arc::new(RandomNumberGenerator { throws_exception: self.tool_throws_exception })]
+        }
+    }
+
+    fn schema(&self) -> Option<Vec<(String, Type)>> {
+        Some(vec![("number".into(), JsonSchema::integer().required())])
+    }
+}
+
+/// `#[MaxSteps(10)]`
+pub struct MultiStepToolAgent;
+
+impl Agent for MultiStepToolAgent {
+    fn instructions(&self) -> String {
+        "You are a helpful assistant that generates numbers.".into()
+    }
+
+    fn tools(&self) -> Vec<Arc<dyn Tool>> {
+        vec![Arc::new(FixedNumberGenerator::default())]
+    }
+
+    fn max_steps(&self) -> Option<u32> {
+        Some(10)
+    }
+}
+
+pub struct ProviderOptionsAgent;
+
+impl Agent for ProviderOptionsAgent {
+    fn instructions(&self) -> String {
+        "You are a helpful assistant.".into()
+    }
+
+    fn provider_options(&self, provider: &str) -> Option<Map<String, Value>> {
+        let penalties = json!({"frequency_penalty": 0.5, "presence_penalty": 0.3});
+        options(match Lab::try_from_str(provider)? {
+            Lab::OpenAI => json!({"reasoning": {"effort": "high"}, "frequency_penalty": 0.5, "presence_penalty": 0.3}),
+            Lab::Anthropic => json!({"thinking": {"type": "enabled", "budget_tokens": 10000}}),
+            Lab::Azure | Lab::XAI | Lab::Groq | Lab::Mistral | Lab::OpenRouter | Lab::DeepSeek => penalties,
+            Lab::Cohere => json!({"k": 40, "safety_mode": "CONTEXTUAL"}),
+            Lab::Ollama => json!({"top_k": 40, "repeat_penalty": 1.1}),
+            Lab::Gemini => json!({"thinking_level": "high"}),
+            Lab::Bedrock => json!({
+                "additionalModelRequestFields": {"thinking": {"type": "adaptive"}, "output_config": {"effort": "high"}},
+                "guardrailConfig": {"guardrailIdentifier": "gr-1", "guardrailVersion": "1"},
+            }),
+            _ => json!({}),
+        })
+    }
+}
+
+pub struct ProviderOptionsWithToolsAgent;
+
+impl Agent for ProviderOptionsWithToolsAgent {
+    fn instructions(&self) -> String {
+        "You are a helpful assistant that generates numbers.".into()
+    }
+
+    fn tools(&self) -> Vec<Arc<dyn Tool>> {
+        vec![Arc::new(FixedNumberGenerator::default())]
+    }
+
+    fn provider_options(&self, provider: &str) -> Option<Map<String, Value>> {
+        options(match Lab::try_from_str(provider)? {
+            Lab::Anthropic => json!({"thinking": {"type": "enabled", "budget_tokens": 10000}}),
+            Lab::OpenAI => json!({"reasoning": {"effort": "high"}, "frequency_penalty": 0.5}),
+            Lab::Azure | Lab::XAI | Lab::Groq | Lab::Mistral | Lab::OpenRouter | Lab::DeepSeek => json!({"frequency_penalty": 0.5}),
+            Lab::Cohere => json!({"k": 40}),
+            Lab::Ollama => json!({"top_k": 40}),
+            Lab::Gemini => json!({"thinking_level": "high"}),
+            _ => json!({}),
+        })
+    }
+}
+
+pub struct StructuredWithThinkingAgent;
+
+impl Agent for StructuredWithThinkingAgent {
+    fn instructions(&self) -> String {
+        "You are a helpful assistant that uses structured output.".into()
+    }
+
+    fn schema(&self) -> Option<Vec<(String, Type)>> {
+        Some(vec![("name".into(), JsonSchema::string().required()), ("age".into(), JsonSchema::integer().required())])
+    }
+
+    fn provider_options(&self, provider: &str) -> Option<Map<String, Value>> {
+        options(match Lab::try_from_str(provider)? {
+            Lab::Anthropic => json!({"thinking": {"type": "enabled", "budget_tokens": 10000}, "output_config": {"effort": "low"}}),
+            Lab::OpenAI => json!({"reasoning": {"effort": "low"}, "text": {"verbosity": "low"}}),
+            _ => json!({}),
+        })
+    }
+}
+
+/// `#[Provider('openai')]`
+pub struct OpenAiAgent;
+
+impl Agent for OpenAiAgent {
+    fn instructions(&self) -> String {
+        "You are a helpful assistant.".into()
+    }
+
+    fn provider(&self) -> Option<ProviderSelection> {
+        Some("openai".into())
     }
 }

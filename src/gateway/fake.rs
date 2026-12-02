@@ -224,6 +224,6 @@ fn to_step_response(response: FakeResponse, provider: &Provider, model: &str) ->
 #[async_trait::async_trait]
 impl TextGateway for FakeTextGateway {
     async fn generate_text_step(&self, request: StepRequest) -> Result<StepResponse, Error> {
-        self.next_step(&request.provider, &request.model, &request.messages, request.schema.as_ref())
+        self.next_step(&request.provider, &request.model, &request.messages, request.schema.as_deref().map(super::serialize_properties).as_ref())
     }
 }

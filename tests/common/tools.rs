@@ -64,3 +64,44 @@ impl Tool for NamedTool {
         Ok("ok".into())
     }
 }
+
+/// `#[Strict]`
+#[derive(Default)]
+pub struct FixedNumberGenerator {
+    pub throws_exception: bool,
+}
+
+#[async_trait::async_trait]
+impl Tool for FixedNumberGenerator {
+    fn description(&self) -> String {
+        "This tool can be used to generate cryptographically secure random numbers.".into()
+    }
+
+    fn strict(&self) -> bool {
+        true
+    }
+
+    async fn handle(&self, _request: ToolRequest) -> Result<String, ToolError> {
+        if self.throws_exception {
+            return Err(ToolError::new("Forced to throw exception."));
+        }
+        Ok("72019".into())
+    }
+}
+
+pub struct NonStrictTool;
+
+#[async_trait::async_trait]
+impl Tool for NonStrictTool {
+    fn description(&self) -> String {
+        "A tool without the Strict attribute.".into()
+    }
+
+    fn schema(&self) -> Vec<(String, Type)> {
+        vec![("query".into(), JsonSchema::string().required()), ("limit".into(), JsonSchema::integer())]
+    }
+
+    async fn handle(&self, _request: ToolRequest) -> Result<String, ToolError> {
+        Ok("ok".into())
+    }
+}

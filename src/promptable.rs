@@ -143,11 +143,8 @@ async fn run_prompt(manager: &AiManager, prompt: AgentPrompt) -> Result<AgentRes
     let agent = prompt.agent.clone();
     let mut messages: Vec<Message> = agent.messages();
     messages.push(Message::User(UserMessage { content: prompt.prompt.clone(), attachments: prompt.attachments.clone() }));
-    let schema = agent.schema().map(|properties| {
-        let object = crate::json_schema::JsonSchema::object(properties).to_value();
-        object.get("properties").and_then(|p| p.as_object()).cloned().unwrap_or_default()
-    });
-    let has_schema = agent.schema().is_some_and(|properties| !properties.is_empty());
+    let schema = agent.schema();
+    let has_schema = schema.as_ref().is_some_and(|properties| !properties.is_empty());
 
     let response = TextGenerationLoop::new(prompt.provider.gateway())
         .generate(LoopInput {

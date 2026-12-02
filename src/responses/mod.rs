@@ -31,6 +31,25 @@ impl RawResponse {
     pub fn header(&self, name: &str) -> Option<&str> {
         self.headers.get(&name.to_ascii_lowercase()).map(String::as_str)
     }
+
+    /// The body decoded as JSON, or `Value::Null` when it is not JSON.
+    pub fn json(&self) -> serde_json::Value {
+        serde_json::from_str(&self.body).unwrap_or_default()
+    }
+}
+
+impl From<&laravel::http::client::Response> for RawResponse {
+    fn from(response: &laravel::http::client::Response) -> Self {
+        Self {
+            status: response.status().as_u16(),
+            headers: response
+                .headers()
+                .iter()
+                .filter_map(|(name, value)| Some((name.as_str().to_string(), value.to_str().ok()?.to_string())))
+                .collect(),
+            body: response.text().into_owned(),
+        }
+    }
 }
 
 /// The result of a text generation (PHP's `TextResponse` / `StructuredTextResponse`).

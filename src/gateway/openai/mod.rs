@@ -1,0 +1,72 @@
+//! The OpenAI Responses API gateway (PHP's `Laravel\Ai\Gateway\OpenAi\OpenAiGateway`).
+
+mod request;
+mod response;
+
+use laravel::http::client::PendingRequest;
+use serde_json::Value;
+
+use crate::gateway::http::{FailoverErrors, create_client, with_error_handling};
+use crate::gateway::{StepRequest, StepResponse, TextGateway};
+use crate::providers::Provider;
+use crate::responses::RawResponse;
+use crate::Error;
+
+/// Talks to the OpenAI Responses API, or any API compatible with it.
+#[derive(Debug, Clone, Default)]
+pub struct OpenAiGateway;
+
+impl FailoverErrors for OpenAiGateway {}
+
+impl OpenAiGateway {
+    pub fn new() -> Self {
+        Self
+    }
+
+    /// The base URL of the OpenAI-compatible API.
+    pub(crate) fn base_url(provider: &Provider) -> String {
+        provider
+            .config()
+            .get("url")
+            .and_then(Value::as_str)
+            .unwrap_or("https://api.openai.com/v1")
+            .trim_end_matches('/')
+            .to_string()
+    }
+
+    pub(crate) fn client(provider: &Provider, timeout: Option<u64>) -> PendingRequest {
+        create_client(
+            &Self::base_url(provider),
+            &[("Authorization", format!("Bearer {}", provider.key().unwrap_or_default()))],
+            provider.config().get("headers").and_then(Value::as_object),
+            Some(timeout.unwrap_or(60)),
+        )
+    }
+
+    /// Whether responses are not stored, so each request carries the full conversation.
+    pub(crate) fn is_stateless(provider: &Provider) -> bool {
+        match provider.config().get("store") {
+            Some(Value::Bool(store)) => !store,
+            Some(Value::String(store)) => matches!(store.to_ascii_lowercase().as_str(), "0" | "false" | "off" | "no" | ""),
+            Some(Value::Number(n)) => n.as_f64() == Some(0.0),
+            _ => false,
+        }
+    }
+}
+
+#[async_trait::async_trait]
+impl TextGateway for OpenAiGateway {
+    async fn generate_text_step(&self, request: StepRequest) -> Result<StepResponse, Error> {
+        let body = request::build_step_body(&request)?;
+        let http = Self::client(&request.provider, request.timeout).post("responses").json(&body);
+        let response = with_error_handling(self, request.provider.name(), http).await?;
+        let data: Value = response.json().map_err(Error::Request)?;
+
+        response::validate_text_response(&data)?;
+
+        let has_schema = request.schema.as_ref().is_some_and(|s| !s.is_empty());
+        let mut step = response::parse_text_response(&data, &request.provider, has_schema);
+        step.raw = Some(RawResponse::from(&response));
+        Ok(step)
+    }
+}

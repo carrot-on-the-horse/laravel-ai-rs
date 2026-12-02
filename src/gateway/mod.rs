@@ -2,8 +2,13 @@
 //! runs the tool loop on top of them.
 
 pub mod fake;
+pub(crate) mod http;
+pub mod openai;
 pub mod options;
+mod structured;
 pub mod text_loop;
+
+pub use structured::decode_structured_output;
 
 use std::sync::Arc;
 
@@ -12,6 +17,7 @@ use serde_json::{Map, Value};
 pub use options::TextGenerationOptions;
 
 use crate::approvals::PendingApproval;
+use crate::json_schema::Type;
 use crate::messages::Message;
 use crate::responses::RawResponse;
 use crate::responses::data::{FinishReason, Meta, ProviderToolCall, TextUsage, ToolCall};
@@ -57,11 +63,20 @@ pub struct StepRequest {
     pub instructions: Option<String>,
     pub messages: Vec<Message>,
     pub tools: Vec<Arc<dyn Tool>>,
-    /// The structured-output properties, as serialized JSON schema properties.
-    pub schema: Option<Map<String, Value>>,
+    /// The structured-output properties the agent declared.
+    pub schema: Option<SchemaProperties>,
     pub options: Option<TextGenerationOptions>,
     pub timeout: Option<u64>,
     pub context: StepContext,
+}
+
+/// The properties of a structured-output schema, in declaration order.
+pub type SchemaProperties = Vec<(String, Type)>;
+
+/// Serialize schema properties to their JSON schema form, keyed by name.
+pub fn serialize_properties(properties: &[(String, Type)]) -> Map<String, Value> {
+    let object = crate::json_schema::JsonSchema::object(properties.iter().cloned()).to_value();
+    object.get("properties").and_then(Value::as_object).cloned().unwrap_or_default()
 }
 
 /// PHP's `StepTextGateway`.
