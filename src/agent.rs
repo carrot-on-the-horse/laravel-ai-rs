@@ -1,0 +1,174 @@
+//! The agent contract. PHP spreads it over `Agent`, optional interfaces
+//! (`HasTools`, `Conversational`, `HasStructuredOutput`, ...) and class
+//! attributes (`#[MaxSteps]`, `#[Provider]`, ...); in Rust each of those is a
+//! trait method with a default, so an agent overrides only what it declares.
+
+use std::sync::Arc;
+
+use serde_json::{Map, Value};
+
+use crate::json_schema::Type;
+use crate::lab::Lab;
+use crate::messages::Message;
+use crate::tool::Tool;
+use crate::tool_choice::ToolChoice;
+
+/// `#[CacheInstructions]` / `#[CacheToolDefinitions]`: opt into prompt caching, with an optional TTL.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct CacheControl {
+    pub ttl: Option<String>,
+}
+
+/// Which provider(s) an agent uses: one, or a failover list, each optionally pinned to a model.
+#[derive(Debug, Clone, PartialEq)]
+pub enum ProviderSelection {
+    One(String),
+    Failover(Vec<(String, Option<String>)>),
+}
+
+impl From<Lab> for ProviderSelection {
+    fn from(lab: Lab) -> Self {
+        ProviderSelection::One(lab.as_str().into())
+    }
+}
+
+impl From<&str> for ProviderSelection {
+    fn from(name: &str) -> Self {
+        ProviderSelection::One(name.into())
+    }
+}
+
+impl From<String> for ProviderSelection {
+    fn from(name: String) -> Self {
+        ProviderSelection::One(name)
+    }
+}
+
+impl<const N: usize> From<[Lab; N]> for ProviderSelection {
+    fn from(labs: [Lab; N]) -> Self {
+        ProviderSelection::Failover(labs.into_iter().map(|l| (l.as_str().to_string(), None)).collect())
+    }
+}
+
+impl<const N: usize> From<[&str; N]> for ProviderSelection {
+    fn from(names: [&str; N]) -> Self {
+        ProviderSelection::Failover(names.into_iter().map(|n| (n.to_string(), None)).collect())
+    }
+}
+
+impl<const N: usize> From<[(Lab, &str); N]> for ProviderSelection {
+    fn from(pairs: [(Lab, &str); N]) -> Self {
+        ProviderSelection::Failover(pairs.into_iter().map(|(l, m)| (l.as_str().to_string(), Some(m.to_string()))).collect())
+    }
+}
+
+pub trait Agent: Send + Sync + 'static {
+    /// The system instructions.
+    fn instructions(&self) -> String;
+
+    /// PHP's `class_basename($agent)`.
+    fn name(&self) -> String {
+        short_type_name::<Self>()
+    }
+
+    /// `Conversational::messages()`: prior conversation to send before the prompt.
+    fn messages(&self) -> Vec<Message> {
+        Vec::new()
+    }
+
+    /// `HasTools::tools()`.
+    fn tools(&self) -> Vec<Arc<dyn Tool>> {
+        Vec::new()
+    }
+
+    /// `HasStructuredOutput::schema()`: the properties of the structured response object.
+    fn schema(&self) -> Option<Vec<(String, Type)>> {
+        None
+    }
+
+    /// `HasProviderOptions::providerOptions()`: extra request fields per provider.
+    fn provider_options(&self, _provider: &str) -> Option<Map<String, Value>> {
+        None
+    }
+
+    /// `#[Provider]`.
+    fn provider(&self) -> Option<ProviderSelection> {
+        None
+    }
+
+    /// `#[Model]`.
+    fn model(&self) -> Option<String> {
+        None
+    }
+
+    /// `#[Timeout]`, in seconds.
+    fn timeout(&self) -> Option<u64> {
+        None
+    }
+
+    /// `#[MaxSteps]`.
+    fn max_steps(&self) -> Option<u32> {
+        None
+    }
+
+    /// `#[MaxTokens]`.
+    fn max_tokens(&self) -> Option<u32> {
+        None
+    }
+
+    /// `#[Temperature]`.
+    fn temperature(&self) -> Option<f64> {
+        None
+    }
+
+    /// `#[TopP]`.
+    fn top_p(&self) -> Option<f64> {
+        None
+    }
+
+    /// `#[ToolChoice]`.
+    fn tool_choice(&self) -> Option<ToolChoice> {
+        None
+    }
+
+    /// `#[CacheInstructions]`.
+    fn cache_instructions(&self) -> Option<CacheControl> {
+        None
+    }
+
+    /// `#[CacheToolDefinitions]`.
+    fn cache_tool_definitions(&self) -> Option<CacheControl> {
+        None
+    }
+
+    /// `#[UseCheapestModel]`.
+    fn use_cheapest_model(&self) -> bool {
+        false
+    }
+
+    /// `#[UseSmartestModel]`.
+    fn use_smartest_model(&self) -> bool {
+        false
+    }
+
+    /// `#[Strict]`: strict structured output / tool schemas.
+    fn strict(&self) -> bool {
+        false
+    }
+
+    /// `#[RepairToolCalls]`.
+    fn repair_tool_calls(&self) -> bool {
+        false
+    }
+
+    /// `#[WithoutBroadcasting]`.
+    fn without_broadcasting(&self) -> bool {
+        false
+    }
+}
+
+pub(crate) fn short_type_name<T: ?Sized>() -> String {
+    let full = std::any::type_name::<T>();
+    let base = full.split('<').next().unwrap_or(full);
+    base.rsplit("::").next().unwrap_or(base).to_string()
+}
