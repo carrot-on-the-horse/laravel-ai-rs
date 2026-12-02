@@ -1,5 +1,6 @@
 //! The OpenAI Responses API gateway (PHP's `Laravel\Ai\Gateway\OpenAi\OpenAiGateway`).
 
+mod attachments;
 mod request;
 mod response;
 mod stream;
@@ -62,7 +63,7 @@ impl OpenAiGateway {
 #[async_trait::async_trait]
 impl TextGateway for OpenAiGateway {
     async fn generate_text_step(&self, request: StepRequest) -> Result<StepResponse, Error> {
-        let body = request::build_step_body(&request)?;
+        let body = request::build_step_body(&request).await?;
         let http = Self::client(&request.provider, request.timeout).post("responses").json(&body);
         let response = with_error_handling(self, request.provider.name(), http).await?;
         let data: Value = response.json().map_err(Error::Request)?;

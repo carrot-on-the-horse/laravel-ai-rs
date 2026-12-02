@@ -1442,8 +1442,11 @@ name = "laravel-ai-rs"
 version = "0.1.0"
 dependencies = [
  "async-trait",
+ "base64",
  "indexmap",
+ "infer",
  "laravel-rust",
+ "mime_guess",
  "rand",
  "serde",
  "serde_json",

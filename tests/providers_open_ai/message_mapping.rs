@@ -1,11 +1,18 @@
 //! Ported from tests/Feature/Providers/OpenAi/MessageMappingTest.php.
-//! Attachment and AG-UI cases are ported with file and AG-UI support.
+//! The AG-UI case is ported with AG-UI support.
 
 use std::sync::Arc;
 
+use base64::Engine;
+use base64::engine::general_purpose::STANDARD;
+use laravel::http::UploadedFile;
 use laravel::http::client::{self, Request};
+use laravel::validation::{Valid, Validate};
 use laravel::testing::prelude::*;
+use laravel_ai_rs::config::AiConfig;
+use laravel_ai_rs::files::{Document, File, Image};
 use laravel_ai_rs::messages::Message;
+use laravel_ai_rs::Lab;
 use laravel_ai_rs::responses::data::{ToolCall, ToolResult};
 use laravel_ai_rs::{Agent, Promptable, Tool, agent};
 use serde_json::{Map, Value, json};
@@ -193,5 +200,166 @@ async fn system_instructions_are_in_input_array_as_system_role(_app: Application
             .iter()
             .find(|m| m["role"] == "system")
             .is_some_and(|m| m["content"].as_str().unwrap_or_default().contains("helpful assistant"))
+    });
+}
+
+const RED_PNG: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/images/red.png");
+
+/// The first content part of the given type in the request's user message.
+fn user_part(request: &Request, ty: &str) -> Option<Value> {
+    let user = input(request).into_iter().find(|m| m["role"] == "user")?;
+    user["content"].as_array()?.iter().find(|part| part["type"] == ty).cloned()
+}
+
+fn text(value: &Value) -> &str {
+    value.as_str().unwrap_or_default()
+}
+
+async fn prompt_with(prompt: &str, attachment: File) {
+    agent().with_instructions("You are helpful.").prompt(prompt).attachments([attachment]).provider("openai").await.unwrap();
+}
+
+#[laravel::test(app = openai::app)]
+async fn base64_pdf_document_maps_to_input_file(_app: Application) {
+    let http = client::fake().with("api.openai.com/*", fake_response("I see a PDF"));
+
+    let pdf = Document::from_base64(STANDARD.encode("fake-pdf-content"), Some("application/pdf"));
+    prompt_with("What is in this PDF?", pdf).await;
+
+    http.assert_sent(|request| {
+        user_part(request, "input_file").is_some_and(|part| {
+            text(&part["file_data"]).contains("application/pdf") && text(&part["file_data"]).contains(&STANDARD.encode("fake-pdf-content"))
+        })
+    });
+}
+
+#[laravel::test(app = openai::app)]
+async fn nameless_text_document_falls_back_to_derived_filename(_app: Application) {
+    let http = client::fake().with("api.openai.com/*", fake_response("Hello"));
+
+    prompt_with("Read this.", Document::from_string("hello world", Some("text/plain"))).await;
+
+    http.assert_sent(|request| user_part(request, "input_file").is_some_and(|part| part["filename"] == "document.txt"));
+}
+
+#[derive(serde::Deserialize, Validate)]
+#[validate(anyone)]
+struct Upload {
+    #[validate(required)]
+    file: UploadedFile,
+}
+
+async fn prompt_with_upload(Valid(form): Valid<Upload>) -> String {
+    let response = agent()
+        .with_instructions("You are helpful.")
+        .prompt("What is in this file?")
+        .attachments([File::from(form.file)])
+        .provider("openai")
+        .await
+        .unwrap();
+    response.text.clone()
+}
+
+fn upload_app() -> Application {
+    crate::common::configure()
+        .with_config(|config, _| {
+            let settings = config.section_mut::<AiConfig>().providers.get_mut("openai").expect("openai is configured");
+            settings.insert("key".into(), "test-key".into());
+        })
+        .with_routing(|routing, _| {
+            routing.api(|route| {
+                route.post("/prompt", prompt_with_upload);
+            });
+        })
+        .create()
+}
+
+#[laravel::test(app = upload_app)]
+async fn uploaded_pdf_file_maps_to_input_file(app: Application) {
+    let http = client::fake().with("api.openai.com/*", fake_response("I see a PDF"));
+
+    app.post("/api/prompt")
+        .attach("file", client::Attachment::fake("report.pdf", 100).mime("application/pdf"))
+        .await
+        .assert_ok()
+        .assert_see("I see a PDF");
+
+    http.assert_sent(|request| {
+        user_part(request, "input_file")
+            .is_some_and(|part| text(&part["file_data"]).contains("application/pdf") && part["filename"] == "report.pdf")
+    });
+}
+
+#[laravel::test(app = openai::app)]
+async fn local_image_attachment_without_explicit_mime_type_detects_mime_from_file(_app: Application) {
+    let http = client::fake().with("api.openai.com/*", fake_response("I see an image"));
+
+    prompt_with("What is in this image?", Image::from_path(RED_PNG)).await;
+
+    http.assert_sent(|request| {
+        user_part(request, "input_image").is_some_and(|part| {
+            text(&part["image_url"]).starts_with("data:image/png;base64,") && !text(&part["image_url"]).contains("data:;base64,")
+        })
+    });
+}
+
+#[laravel::test(app = openai::app)]
+async fn image_attachment_provider_options_are_forwarded_to_the_content_part(_app: Application) {
+    let http = client::fake().with("api.openai.com/*", fake_response("I see an image"));
+
+    prompt_with("What is in this image?", Image::from_path(RED_PNG).with_provider_options(json!({"detail": "low"}))).await;
+
+    http.assert_sent(|request| {
+        user_part(request, "input_image")
+            .is_some_and(|part| part["detail"] == "low" && text(&part["image_url"]).starts_with("data:image/png;base64,"))
+    });
+}
+
+#[laravel::test(app = openai::app)]
+async fn document_attachment_provider_options_are_forwarded_to_the_content_part(_app: Application) {
+    let http = client::fake().with("api.openai.com/*", fake_response("I see a document"));
+
+    let document = Document::from_string("hello world", Some("text/plain")).with_provider_options(json!({"detail": "high"}));
+    prompt_with("Read this.", document).await;
+
+    http.assert_sent(|request| {
+        user_part(request, "input_file")
+            .is_some_and(|part| part["detail"] == "high" && text(&part["file_data"]).contains(&STANDARD.encode("hello world")))
+    });
+}
+
+#[laravel::test(app = openai::app)]
+async fn attachment_provider_options_resolve_from_a_closure_scoped_to_the_provider(_app: Application) {
+    let http = client::fake().with("api.openai.com/*", fake_response("I see an image"));
+
+    let image = Image::from_path(RED_PNG).with_provider_options_using(|provider| match Lab::try_from_str(provider) {
+        Some(Lab::OpenAI) => json!({"detail": "low"}),
+        _ => json!({}),
+    });
+    prompt_with("What is in this image?", image).await;
+
+    http.assert_sent(|request| user_part(request, "input_image").is_some_and(|part| part["detail"] == "low"));
+}
+
+#[laravel::test(app = openai::app)]
+async fn attachments_without_provider_options_map_unchanged(_app: Application) {
+    let http = client::fake().with("api.openai.com/*", fake_response("I see an image"));
+
+    prompt_with("What is in this image?", Image::from_path(RED_PNG)).await;
+
+    http.assert_sent(|request| user_part(request, "input_image").is_some_and(|part| part.get("detail").is_none()));
+}
+
+#[laravel::test(app = openai::app)]
+async fn provider_options_cannot_overwrite_the_mapped_structural_keys(_app: Application) {
+    let http = client::fake().with("api.openai.com/*", fake_response("I see an image"));
+
+    let image = Image::from_path(RED_PNG).with_provider_options(json!({"type": "input_text", "detail": "low"}));
+    prompt_with("What is in this image?", image).await;
+
+    http.assert_sent(|request| {
+        user_part(request, "input_image").is_some_and(|part| {
+            part["type"] == "input_image" && part["detail"] == "low" && text(&part["image_url"]).starts_with("data:image/png;base64,")
+        })
     });
 }

@@ -14,7 +14,7 @@ use crate::Error;
 
 /// The body for the current step: a stateful continuation once the previous step left a
 /// response id, otherwise the full conversation.
-pub(super) fn build_step_body(request: &StepRequest) -> Result<Map<String, Value>, Error> {
+pub(super) async fn build_step_body(request: &StepRequest) -> Result<Map<String, Value>, Error> {
     let provider = &request.provider;
     let mut body = Map::new();
     body.insert("model".into(), request.model.clone().into());
@@ -27,7 +27,7 @@ pub(super) fn build_step_body(request: &StepRequest) -> Result<Map<String, Value
         _ => {
             body.insert(
                 "input".into(),
-                Value::Array(map_messages_to_input(&request.messages, request.instructions.as_deref(), provider)),
+                Value::Array(map_messages_to_input(&request.messages, request.instructions.as_deref(), provider).await?),
             );
         }
     }
@@ -161,7 +161,7 @@ fn map_tool(tool: &dyn Tool, defer: bool) -> Value {
 }
 
 /// Map the conversation to Responses API input items.
-pub(super) fn map_messages_to_input(messages: &[Message], instructions: Option<&str>, provider: &Provider) -> Vec<Value> {
+pub(super) async fn map_messages_to_input(messages: &[Message], instructions: Option<&str>, provider: &Provider) -> Result<Vec<Value>, Error> {
     let mut input = Vec::new();
 
     if let Some(instructions) = instructions.filter(|i| !i.trim().is_empty()) {
@@ -170,18 +170,22 @@ pub(super) fn map_messages_to_input(messages: &[Message], instructions: Option<&
 
     for message in messages {
         match message {
-            Message::User(message) => map_user_message(message, &mut input),
+            Message::User(message) => map_user_message(message, &mut input, provider).await?,
             Message::Assistant(message) => map_assistant_message(message, &mut input, provider),
             Message::ToolResult(message) => input.extend(tool_result_items(message)),
         }
     }
 
-    input
+    Ok(input)
 }
 
-fn map_user_message(message: &UserMessage, input: &mut Vec<Value>) {
-    // Attachments are mapped once file support is ported.
-    input.push(json!({"role": "user", "content": [{"type": "input_text", "text": message.content}]}));
+async fn map_user_message(message: &UserMessage, input: &mut Vec<Value>, provider: &Provider) -> Result<(), Error> {
+    let mut content = vec![json!({"type": "input_text", "text": message.content})];
+    for attachment in &message.attachments {
+        content.push(Value::Object(super::attachments::map_attachment(attachment, provider).await?));
+    }
+    input.push(json!({"role": "user", "content": content}));
+    Ok(())
 }
 
 fn map_assistant_message(message: &AssistantMessage, input: &mut Vec<Value>, provider: &Provider) {

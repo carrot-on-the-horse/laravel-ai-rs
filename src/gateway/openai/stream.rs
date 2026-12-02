@@ -27,7 +27,7 @@ struct PendingCall {
 
 pub(super) fn stream_step(gateway: Arc<OpenAiGateway>, invocation_id: String, request: StepRequest) -> BoxStream<'static, Result<StepItem, Error>> {
     try_stream! {
-        let mut body = super::request::build_step_body(&request)?;
+        let mut body = super::request::build_step_body(&request).await?;
         body.insert("stream".into(), true.into());
         let provider = request.provider.clone();
         let http = OpenAiGateway::client(&provider, request.timeout).post("responses").json(&body);
