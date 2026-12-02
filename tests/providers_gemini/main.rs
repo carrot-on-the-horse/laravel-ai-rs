@@ -10,3 +10,4 @@ mod raw_response;
 mod reasoning;
 mod request_mapping;
 mod message_mapping;
+mod tool_mapping;

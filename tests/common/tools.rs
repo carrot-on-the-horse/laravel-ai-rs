@@ -119,3 +119,48 @@ impl Tool for DeferredTool {
         Ok("done".into())
     }
 }
+
+/// `Tests\Fixtures\Tools\NestedObjectTool`.
+pub struct NestedObjectTool;
+
+#[async_trait::async_trait]
+impl Tool for NestedObjectTool {
+    fn description(&self) -> String {
+        "A tool with nested object parameters for testing.".into()
+    }
+
+    fn schema(&self) -> Vec<(String, Type)> {
+        vec![(
+            "items".into(),
+            JsonSchema::array()
+                .items(JsonSchema::object([("name", JsonSchema::string().required()), ("description", JsonSchema::string().required())]))
+                .required(),
+        )]
+    }
+
+    async fn handle(&self, _request: ToolRequest) -> Result<String, ToolError> {
+        Ok("ok".into())
+    }
+}
+
+/// `Tests\Fixtures\Tools\NullableParamTool`.
+pub struct NullableParamTool;
+
+#[async_trait::async_trait]
+impl Tool for NullableParamTool {
+    fn description(&self) -> String {
+        "A tool with nullable parameters for testing.".into()
+    }
+
+    fn schema(&self) -> Vec<(String, Type)> {
+        vec![
+            ("name".into(), JsonSchema::string().required()),
+            ("email".into(), JsonSchema::string().nullable().required()),
+            ("age".into(), JsonSchema::integer().nullable()),
+        ]
+    }
+
+    async fn handle(&self, _request: ToolRequest) -> Result<String, ToolError> {
+        Ok("ok".into())
+    }
+}

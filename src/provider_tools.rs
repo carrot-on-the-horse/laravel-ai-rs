@@ -180,8 +180,47 @@ impl FileSearch {
         self
     }
 
+    /// PHP's closure `where`: build the filters with a [`FileSearchQuery`].
+    pub fn filter(mut self, build: impl FnOnce(FileSearchQuery) -> FileSearchQuery) -> Self {
+        self.filters = build(FileSearchQuery::default()).filters;
+        self
+    }
+
     pub fn ids(&self) -> &[String] {
         &self.stores
+    }
+}
+
+/// PHP's `FileSearchQuery`: metadata conditions a file search applies, combined with `and`.
+#[derive(Debug, Clone, Default)]
+pub struct FileSearchQuery {
+    filters: Vec<Value>,
+}
+
+impl FileSearchQuery {
+    fn push(mut self, kind: &str, key: impl Into<String>, value: Value) -> Self {
+        self.filters.push(json!({"type": kind, "key": key.into(), "value": value}));
+        self
+    }
+
+    pub fn r#where(self, key: impl Into<String>, value: impl Into<Value>) -> Self {
+        self.push("eq", key, value.into())
+    }
+
+    pub fn where_not(self, key: impl Into<String>, value: impl Into<Value>) -> Self {
+        self.push("ne", key, value.into())
+    }
+
+    pub fn where_in<V: Into<Value>>(self, key: impl Into<String>, values: impl IntoIterator<Item = V>) -> Self {
+        self.push("in", key, Value::Array(values.into_iter().map(Into::into).collect()))
+    }
+
+    pub fn where_not_in<V: Into<Value>>(self, key: impl Into<String>, values: impl IntoIterator<Item = V>) -> Self {
+        self.push("nin", key, Value::Array(values.into_iter().map(Into::into).collect()))
+    }
+
+    pub fn to_array(&self) -> &[Value] {
+        &self.filters
     }
 }
 
