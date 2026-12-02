@@ -1,0 +1,13 @@
+[package]
+name = "laravel-ai-rs"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+laravel-rust = { version = "0.1.4", default-features = false }
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+thiserror = "2.0.21"
+
+[dev-dependencies]
+tokio = { version = "1.54.1", features = ["macros", "rt"] }
