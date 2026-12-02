@@ -5,6 +5,8 @@ use std::future::{Future, IntoFuture};
 use std::pin::Pin;
 use std::sync::Arc;
 
+use laravel::stream::{BoxStream, StreamExt, try_stream};
+
 use crate::agent::{Agent, ProviderSelection};
 use crate::files::Attachment;
 use crate::gateway::fake::{FakeResponses, FakeTextGateway};
@@ -15,6 +17,8 @@ use crate::messages::{Message, UserMessage};
 use crate::prompt::AgentPrompt;
 use crate::providers::Provider;
 use crate::responses::AgentResponse;
+use crate::responses::data::Meta;
+use crate::streaming::{StreamEvent, StreamableAgentResponse};
 use crate::Error;
 
 /// Methods every [`Agent`] gets: `prompt`, and `fake` with its assertions.
@@ -22,6 +26,11 @@ pub trait Promptable: Agent + Sized {
     /// Prompt the agent. Await the returned builder to send it.
     fn prompt(self, prompt: impl Into<String>) -> PendingAgentPrompt {
         PendingAgentPrompt::new(Arc::new(self), prompt.into())
+    }
+
+    /// Stream the agent's response. Await the returned builder to start the stream.
+    fn stream(self, prompt: impl Into<String>) -> PendingAgentStream {
+        PendingAgentStream(PendingAgentPrompt::new(Arc::new(self), prompt.into()))
     }
 
     /// Fake every prompt to this agent type in the running application.
@@ -78,17 +87,7 @@ impl PendingAgentPrompt {
         let attempts = providers.len();
         let mut last_error = None;
         for (index, (name, model)) in providers.into_iter().enumerate() {
-            let provider = manager.text_provider_for(self.agent.agent_type_id(), &name)?;
-            let model = model.unwrap_or_else(|| self.default_model_for(&provider));
-            let prompt = AgentPrompt {
-                agent: self.agent.clone(),
-                prompt: self.prompt.clone(),
-                attachments: self.attachments.clone(),
-                provider,
-                model,
-                timeout: self.timeout.or_else(|| self.agent.timeout()).unwrap_or(60),
-                invocation_id: invocation_id.clone(),
-            };
+            let prompt = self.agent_prompt(&manager, &name, model, &invocation_id)?;
             match run_prompt(&manager, prompt).await {
                 Ok(response) => return Ok(response),
                 Err(error) if error.is_failoverable() && index + 1 < attempts => last_error = Some(error),
@@ -126,6 +125,23 @@ impl PendingAgentPrompt {
     }
 }
 
+impl PendingAgentPrompt {
+    /// The prompt for one provider in the failover list.
+    fn agent_prompt(&self, manager: &AiManager, name: &str, model: Option<String>, invocation_id: &str) -> Result<AgentPrompt, Error> {
+        let provider = manager.text_provider_for(self.agent.agent_type_id(), name)?;
+        let model = model.unwrap_or_else(|| self.default_model_for(&provider));
+        Ok(AgentPrompt {
+            agent: self.agent.clone(),
+            prompt: self.prompt.clone(),
+            attachments: self.attachments.clone(),
+            provider,
+            model,
+            timeout: self.timeout.or_else(|| self.agent.timeout()).unwrap_or(60),
+            invocation_id: invocation_id.to_string(),
+        })
+    }
+}
+
 impl IntoFuture for PendingAgentPrompt {
     type Output = Result<AgentResponse, Error>;
     type IntoFuture = Pin<Box<dyn Future<Output = Self::Output> + Send>>;
@@ -135,14 +151,111 @@ impl IntoFuture for PendingAgentPrompt {
     }
 }
 
+/// A streamed prompt waiting to start: set the provider, model, timeout or attachments, then
+/// `.await` it for a [`StreamableAgentResponse`] to read events from.
+#[must_use = "a stream does nothing until it is awaited"]
+pub struct PendingAgentStream(PendingAgentPrompt);
+
+impl PendingAgentStream {
+    pub fn provider(self, provider: impl Into<ProviderSelection>) -> Self {
+        Self(self.0.provider(provider))
+    }
+
+    pub fn model(self, model: impl Into<String>) -> Self {
+        Self(self.0.model(model))
+    }
+
+    pub fn timeout(self, seconds: u64) -> Self {
+        Self(self.0.timeout(seconds))
+    }
+
+    pub fn attachments(self, attachments: impl IntoIterator<Item = Attachment>) -> Self {
+        Self(self.0.attachments(attachments))
+    }
+
+    /// PHP's `Promptable::stream()` and `StreamsText::stream()`.
+    pub async fn start(self) -> Result<StreamableAgentResponse, Error> {
+        let pending = self.0;
+        if pending.agent.schema().is_some() {
+            return Err(Error::invalid("Streaming structured output is not currently supported."));
+        }
+        let manager = AiManager::current();
+        let invocation_id = crate::support::uuid();
+        let mut prompts = Vec::new();
+        for (name, model) in pending.providers_and_models(&manager)? {
+            prompts.push(pending.agent_prompt(&manager, &name, model, &invocation_id)?);
+        }
+        let meta = Meta::new(prompts[0].provider.name(), prompts[0].model.clone());
+
+        let events = try_stream! {
+            let attempts = prompts.len();
+            for (index, prompt) in prompts.into_iter().enumerate() {
+                let mut events = stream_prompt(&manager, prompt);
+                let mut yielded = false;
+                while let Some(event) = events.next().await {
+                    match event {
+                        Ok(event) => {
+                            yielded = true;
+                            yield event;
+                        }
+                        // Fail over only while nothing has reached the consumer...
+                        Err(error) if !yielded && error.is_failoverable() && index + 1 < attempts => break,
+                        Err(error) => Err(error)?,
+                    }
+                }
+                if yielded {
+                    break;
+                }
+            }
+        };
+
+        Ok(StreamableAgentResponse::new(invocation_id, events.boxed(), meta))
+    }
+}
+
+impl IntoFuture for PendingAgentStream {
+    type Output = Result<StreamableAgentResponse, Error>;
+    type IntoFuture = Pin<Box<dyn Future<Output = Self::Output> + Send>>;
+
+    fn into_future(self) -> Self::IntoFuture {
+        Box::pin(self.start())
+    }
+}
+
+fn prompt_messages(prompt: &AgentPrompt) -> Vec<Message> {
+    let mut messages: Vec<Message> = prompt.agent.messages();
+    messages.push(Message::User(UserMessage { content: prompt.prompt.clone(), attachments: prompt.attachments.clone() }));
+    messages
+}
+
+/// PHP's `StreamsText::stream()` for one provider.
+fn stream_prompt(manager: &AiManager, prompt: AgentPrompt) -> BoxStream<'static, Result<StreamEvent, Error>> {
+    if manager.has_fake_gateway_for(prompt.agent.agent_type_id()) {
+        manager.record_prompt(prompt.clone());
+    }
+    let agent = prompt.agent.clone();
+    TextGenerationLoop::new(prompt.provider.gateway()).stream(
+        prompt.invocation_id.clone(),
+        LoopInput {
+            provider: prompt.provider.clone(),
+            model: prompt.model.clone(),
+            instructions: Some(agent.instructions()),
+            messages: prompt_messages(&prompt),
+            tools: agent.tools(),
+            schema: None,
+            options: Some(TextGenerationOptions::for_agent(agent.clone())),
+            timeout: Some(prompt.timeout),
+        },
+    )
+}
+
 /// PHP's `GeneratesText::prompt()`.
 async fn run_prompt(manager: &AiManager, prompt: AgentPrompt) -> Result<AgentResponse, Error> {
     if manager.has_fake_gateway_for(prompt.agent.agent_type_id()) {
         manager.record_prompt(prompt.clone());
     }
     let agent = prompt.agent.clone();
-    let mut messages: Vec<Message> = agent.messages();
-    messages.push(Message::User(UserMessage { content: prompt.prompt.clone(), attachments: prompt.attachments.clone() }));
+    let messages = prompt_messages(&prompt);
     let schema = agent.schema();
     let has_schema = schema.as_ref().is_some_and(|properties| !properties.is_empty());
 

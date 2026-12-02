@@ -15,4 +15,9 @@ impl PendingApproval {
     pub fn new(id: impl Into<String>, tool: impl Into<String>, arguments: Map<String, Value>, reason: Option<&str>) -> Self {
         Self { id: id.into(), tool: tool.into(), arguments, reason: reason.map(str::to_string) }
     }
+
+    /// PHP's `toArray()`.
+    pub fn to_value(&self) -> Value {
+        serde_json::json!({"id": self.id, "tool": self.tool, "arguments": self.arguments, "reason": self.reason})
+    }
 }

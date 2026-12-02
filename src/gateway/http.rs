@@ -90,6 +90,15 @@ pub(crate) trait FailoverErrors {
     }
 }
 
+/// Retry once after a short `Retry-After`, and fail on error statuses.
+fn prepare<G: FailoverErrors + Clone + Send + Sync + 'static>(gateway: &G, request: PendingRequest) -> PendingRequest {
+    let hooks = gateway.clone();
+    request
+        .ensure_successful()
+        .retry(2, Duration::ZERO)
+        .retry_when(move |error, _| error.response().is_some_and(|r| hooks.retry_after_seconds(r).is_some()))
+}
+
 /// Send the request, retrying once after a short `Retry-After`, and turn failures into the
 /// failover-aware errors PHP's `withErrorHandling` throws.
 pub(crate) async fn with_error_handling<G: FailoverErrors + Clone + Send + Sync + 'static>(
@@ -97,38 +106,39 @@ pub(crate) async fn with_error_handling<G: FailoverErrors + Clone + Send + Sync 
     provider_name: &str,
     request: PendingRequest,
 ) -> Result<Response, Error> {
-    let hooks = gateway.clone();
-    let result = request
-        .ensure_successful()
-        .retry(2, Duration::ZERO)
-        .retry_when(move |error, _| error.response().is_some_and(|r| hooks.retry_after_seconds(r).is_some()))
-        .send()
-        .await;
+    prepare(gateway, request).send().await.map_err(|error| classify(gateway, provider_name, error))
+}
 
-    let error = match result {
-        Ok(response) => return Ok(response),
-        Err(error) => error,
-    };
+/// [`with_error_handling`] for a response whose body is read as a stream.
+pub(crate) async fn with_error_handling_streamed<G: FailoverErrors + Clone + Send + Sync + 'static>(
+    gateway: &G,
+    provider_name: &str,
+    request: PendingRequest,
+) -> Result<client::StreamedResponse, Error> {
+    prepare(gateway, request).stream().await.map_err(|error| classify(gateway, provider_name, error))
+}
+
+fn classify<G: FailoverErrors>(gateway: &G, provider_name: &str, error: client::Error) -> Error {
     let provider = provider_name.to_string();
     let Some(response) = error.response() else {
-        return Err(match error {
+        return match error {
             client::Error::Connection(_) => Error::ProviderConnection { provider, source: error },
             other => Error::Request(other),
-        });
+        };
     };
 
     let status = response.status().as_u16();
     if gateway.is_invalid_api_key(response) {
-        return Err(Error::InvalidApiKey { provider, source: error });
+        return Error::InvalidApiKey { provider, source: error };
     }
     if gateway.is_insufficient_credits(response) {
-        return Err(Error::InsufficientCredits(provider));
+        return Error::InsufficientCredits(provider);
     }
     if status == 429 {
-        return Err(Error::RateLimited(provider));
+        return Error::RateLimited(provider);
     }
     if gateway.overloaded_status_codes().contains(&status) {
-        return Err(Error::ProviderOverloaded(provider));
+        return Error::ProviderOverloaded(provider);
     }
     let patterns = gateway.insufficient_credit_patterns();
     if !patterns.is_empty() {
@@ -136,9 +146,9 @@ pub(crate) async fn with_error_handling<G: FailoverErrors + Clone + Send + Sync 
         if let Some(message) = body.pointer("/error/message").and_then(Value::as_str) {
             let message = message.to_lowercase();
             if patterns.iter().any(|p| message.contains(p)) {
-                return Err(Error::InsufficientCredits(provider));
+                return Error::InsufficientCredits(provider);
             }
         }
     }
-    Err(Error::Request(error))
+    Error::Request(error)
 }

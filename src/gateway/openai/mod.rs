@@ -2,8 +2,12 @@
 
 mod request;
 mod response;
+mod stream;
+
+use std::sync::Arc;
 
 use laravel::http::client::PendingRequest;
+use laravel::stream::BoxStream;
 use serde_json::Value;
 
 use crate::gateway::http::{FailoverErrors, create_client, with_error_handling};
@@ -11,6 +15,7 @@ use crate::gateway::{StepRequest, StepResponse, TextGateway};
 use crate::providers::Provider;
 use crate::responses::RawResponse;
 use crate::Error;
+use crate::streaming::StepItem;
 
 /// Talks to the OpenAI Responses API, or any API compatible with it.
 #[derive(Debug, Clone, Default)]
@@ -68,5 +73,9 @@ impl TextGateway for OpenAiGateway {
         let mut step = response::parse_text_response(&data, &request.provider, has_schema);
         step.raw = Some(RawResponse::from(&response));
         Ok(step)
+    }
+
+    fn generate_stream_step(self: Arc<Self>, invocation_id: String, request: StepRequest) -> BoxStream<'static, Result<StepItem, Error>> {
+        stream::stream_step(self, invocation_id, request)
     }
 }

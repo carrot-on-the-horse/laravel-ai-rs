@@ -18,6 +18,7 @@ pub mod promptable;
 pub mod providers;
 pub mod responses;
 pub mod schema;
+pub mod streaming;
 mod service_provider;
 pub mod support;
 pub mod testing;

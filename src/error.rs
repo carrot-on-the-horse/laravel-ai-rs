@@ -32,6 +32,10 @@ pub enum Error {
     /// PHP's `InvalidApiKeyException`.
     #[error("Missing or invalid API key for AI provider [{provider}]. {source}")]
     InvalidApiKey { provider: String, source: laravel::http::client::Error },
+    /// PHP's `StreamErrorException`: the provider reported an error in the stream, or ended it
+    /// without completing the step.
+    #[error("{}", .0.as_ref().map_or("The provider ended the stream without completing the step.", |e| e.message.as_str()))]
+    Stream(Option<Box<crate::streaming::events::Error>>),
     /// PHP's `RequestException`: the provider answered with an error status, or the request
     /// could not be sent.
     #[error(transparent)]

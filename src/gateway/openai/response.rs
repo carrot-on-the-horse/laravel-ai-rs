@@ -100,7 +100,7 @@ fn extract_citations(output: &[Value]) -> Vec<UrlCitation> {
 }
 
 /// Provider-hosted tool items, such as web searches the API ran itself.
-fn extract_provider_tool_calls(output: &[Value]) -> Vec<ProviderToolCall> {
+pub(super) fn extract_provider_tool_calls(output: &[Value]) -> Vec<ProviderToolCall> {
     output
         .iter()
         .filter_map(Value::as_object)
@@ -128,7 +128,7 @@ pub(crate) fn extract_usage(data: &Value) -> TextUsage {
     }
 }
 
-fn extract_finish_reason(data: &Value) -> FinishReason {
+pub(super) fn extract_finish_reason(data: &Value) -> FinishReason {
     let status = data.get("status").and_then(Value::as_str).unwrap_or_default();
     if status == "incomplete" {
         return match str_at(data, "/incomplete_details/reason") {

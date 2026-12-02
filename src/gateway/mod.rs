@@ -12,6 +12,7 @@ pub use structured::decode_structured_output;
 
 use std::sync::Arc;
 
+use laravel::stream::{BoxStream, StreamExt};
 use serde_json::{Map, Value};
 
 pub use options::TextGenerationOptions;
@@ -23,6 +24,7 @@ use crate::responses::RawResponse;
 use crate::responses::data::{FinishReason, Meta, ProviderToolCall, TextUsage, ToolCall};
 use crate::tool::Tool;
 use crate::Error;
+use crate::streaming::StepItem;
 
 /// What a gateway returns for one step (PHP's `Laravel\Ai\Gateway\StepResponse`).
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -81,6 +83,16 @@ pub fn serialize_properties(properties: &[(String, Type)]) -> Map<String, Value>
 
 /// PHP's `StepTextGateway`.
 #[async_trait::async_trait]
-pub trait TextGateway: Send + Sync {
+pub trait TextGateway: Send + Sync + 'static {
     async fn generate_text_step(&self, request: StepRequest) -> Result<StepResponse, Error>;
+
+    /// Stream one step. Gateways that cannot stream run the step whole, and the loop
+    /// describes its response with events.
+    fn generate_stream_step(self: Arc<Self>, _invocation_id: String, request: StepRequest) -> BoxStream<'static, Result<StepItem, Error>> {
+        laravel::stream::try_stream! {
+            let response = self.generate_text_step(request).await?;
+            yield StepItem::Unstreamed(response);
+        }
+        .boxed()
+    }
 }

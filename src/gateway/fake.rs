@@ -2,6 +2,7 @@
 
 use std::sync::{Arc, Mutex};
 
+use laravel::stream::{BoxStream, StreamExt, try_stream};
 use serde_json::Value;
 
 use super::{StepRequest, StepResponse, TextGateway};
@@ -9,6 +10,8 @@ use crate::messages::Message;
 use crate::providers::Provider;
 use crate::responses::data::{FinishReason, Meta, TextUsage, ToolCall};
 use crate::responses::{AgentResponse, TextResponse};
+use crate::streaming::events::{self, event_id, now};
+use crate::streaming::{StepItem, StreamEvent};
 use crate::{Error, files::Attachment};
 
 type Responder = dyn Fn(&str, &[Attachment]) -> FakeResponse + Send + Sync;
@@ -226,4 +229,56 @@ impl TextGateway for FakeTextGateway {
     async fn generate_text_step(&self, request: StepRequest) -> Result<StepResponse, Error> {
         self.next_step(&request.provider, &request.model, &request.messages, request.schema.as_deref().map(super::serialize_properties).as_ref())
     }
+
+    /// Stream the next fake response word by word.
+    fn generate_stream_step(self: Arc<Self>, invocation_id: String, request: StepRequest) -> BoxStream<'static, Result<StepItem, Error>> {
+        try_stream! {
+            let step = self.next_step(&request.provider, &request.model, &request.messages, request.schema.as_deref().map(super::serialize_properties).as_ref())?;
+            for event in fake_stream_events(&invocation_id, request.provider.name(), &request.model, &step) {
+                yield StepItem::Event(event);
+            }
+            yield StepItem::Finished(Some(step));
+        }
+        .boxed()
+    }
+}
+
+/// The events of a fake step: its reasoning and text one word at a time, then its citations
+/// and tool calls.
+fn fake_stream_events(invocation_id: &str, provider: &str, model: &str, step: &StepResponse) -> Vec<StreamEvent> {
+    let invocation_id = Some(invocation_id.to_string());
+    let words = |text: &str| -> Vec<String> {
+        text.split(' ').enumerate().map(|(i, w)| if i > 0 { format!(" {w}") } else { w.to_string() }).collect()
+    };
+    let message_id = event_id();
+    let mut out: Vec<StreamEvent> = vec![
+        events::StreamStart { id: event_id(), invocation_id: invocation_id.clone(), provider: provider.into(), model: model.into(), metadata: None, timestamp: now() }.into(),
+    ];
+    if !step.reasoning.trim().is_empty() {
+        let reasoning_id = event_id();
+        out.push(events::ReasoningStart { id: event_id(), invocation_id: invocation_id.clone(), reasoning_id: reasoning_id.clone(), timestamp: now() }.into());
+        for delta in words(&step.reasoning) {
+            out.push(
+                events::ReasoningDelta { id: event_id(), invocation_id: invocation_id.clone(), reasoning_id: reasoning_id.clone(), delta, summary: None, timestamp: now() }
+                    .into(),
+            );
+        }
+        out.push(events::ReasoningEnd { id: event_id(), invocation_id: invocation_id.clone(), reasoning_id, summary: None, timestamp: now() }.into());
+    }
+    if !step.text.trim().is_empty() {
+        out.push(events::TextStart { id: event_id(), invocation_id: invocation_id.clone(), message_id: message_id.clone(), timestamp: now() }.into());
+        for delta in words(&step.text) {
+            out.push(events::TextDelta { id: event_id(), invocation_id: invocation_id.clone(), message_id: message_id.clone(), delta, timestamp: now() }.into());
+        }
+        out.push(events::TextEnd { id: event_id(), invocation_id: invocation_id.clone(), message_id: message_id.clone(), timestamp: now() }.into());
+    }
+    for citation in &step.meta.citations {
+        out.push(
+            events::Citation { id: event_id(), invocation_id: invocation_id.clone(), message_id: message_id.clone(), citation: citation.clone(), timestamp: now() }.into(),
+        );
+    }
+    for call in &step.tool_calls {
+        out.push(events::ToolCall { id: event_id(), invocation_id: invocation_id.clone(), tool_call: call.clone(), timestamp: now() }.into());
+    }
+    out
 }
