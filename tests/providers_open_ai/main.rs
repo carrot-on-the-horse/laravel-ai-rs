@@ -16,3 +16,4 @@ mod streaming;
 mod request_mapping;
 mod tool_call_loop;
 mod tool_mapping;
+mod tool_search;

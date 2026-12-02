@@ -105,3 +105,17 @@ impl Tool for NonStrictTool {
         Ok("ok".into())
     }
 }
+
+/// `Tests\Fixtures\Tools\DeferredTool`.
+pub struct DeferredTool;
+
+#[async_trait::async_trait]
+impl Tool for DeferredTool {
+    fn description(&self) -> String {
+        "A deferred tool whose definition is loaded on demand.".into()
+    }
+
+    async fn handle(&self, _request: ToolRequest) -> Result<String, ToolError> {
+        Ok("done".into())
+    }
+}

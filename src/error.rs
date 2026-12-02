@@ -7,6 +7,9 @@ pub enum Error {
     /// PHP's `RuntimeException`.
     #[error("{0}")]
     Runtime(String),
+    /// PHP's `LogicException`.
+    #[error("{0}")]
+    Logic(String),
     /// PHP's `NoSuchToolException`.
     #[error("Tool [{0}] does not exist.")]
     NoSuchTool(String),

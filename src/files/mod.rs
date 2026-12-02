@@ -14,6 +14,8 @@ use laravel::http::UploadedFile;
 use serde_json::{Map, Value, json};
 
 use crate::Error;
+pub use crate::provider_options::ProviderScoped;
+use crate::provider_options::object;
 
 /// PHP's name for a file passed as a prompt attachment.
 pub type Attachment = File;
@@ -90,45 +92,6 @@ impl PartialEq for FileSource {
     }
 }
 
-/// A closure from a provider's driver name to its options.
-pub type ResolveOptions = dyn Fn(&str) -> Map<String, Value> + Send + Sync;
-
-/// Options keyed by provider: a fixed map, or a closure given the provider's driver name
-/// (PHP's `withProviderOptions(array|Closure)` and `withHeaders(array|Closure)`).
-#[derive(Clone, Default)]
-pub enum ProviderScoped {
-    #[default]
-    None,
-    Fixed(Map<String, Value>),
-    Resolved(Arc<ResolveOptions>),
-}
-
-impl ProviderScoped {
-    pub fn resolve(&self, provider: &str) -> Map<String, Value> {
-        match self {
-            ProviderScoped::None => Map::new(),
-            ProviderScoped::Fixed(map) => map.clone(),
-            ProviderScoped::Resolved(resolve) => resolve(provider),
-        }
-    }
-}
-
-impl fmt::Debug for ProviderScoped {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            ProviderScoped::None => f.write_str("None"),
-            ProviderScoped::Fixed(map) => f.debug_tuple("Fixed").field(map).finish(),
-            ProviderScoped::Resolved(_) => f.write_str("Resolved(..)"),
-        }
-    }
-}
-
-fn object(value: Value) -> Map<String, Value> {
-    match value {
-        Value::Object(map) => map,
-        _ => Map::new(),
-    }
-}
 
 /// A file attachment: an image, document, audio clip or video, from one [`FileSource`].
 #[derive(Debug, Clone)]

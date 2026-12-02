@@ -317,18 +317,16 @@ fn resolve_max_steps(options: Option<&TextGenerationOptions>, tools: &[Arc<dyn T
     if let Some(max) = options.and_then(|o| o.max_steps) {
         return max.max(1);
     }
-    let count = tools.len() as u32;
+    let count = crate::provider_tools::ToolSearch::budget(tools) as u32;
     let max = if count > 0 { ((count as f64 * 1.5).round() as u32).min(DEFAULT_MAX_STEPS) } else { 5 };
     let repairs = options.and_then(|o| o.agent.as_ref()).is_some_and(|a| a.repair_tool_calls());
     max + repairs as u32
 }
 
-fn find_tool<'a>(name: &str, tools: &'a [Arc<dyn Tool>]) -> Option<&'a Arc<dyn Tool>> {
-    tools.iter().find(|t| t.name() == name)
-}
+use crate::provider_tools::find_tool;
 
 fn available_tool_names(tools: &[Arc<dyn Tool>]) -> String {
-    let names: Vec<String> = tools.iter().map(|t| t.name()).collect();
+    let names: Vec<String> = tools.iter().filter(|t| t.provider_tool().is_none()).map(|t| t.name()).collect();
     if names.is_empty() { "none".into() } else { names.join(", ") }
 }
 

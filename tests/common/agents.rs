@@ -268,3 +268,27 @@ impl Agent for OpenAiAgent {
         Some("openai".into())
     }
 }
+
+/// `Tests\Fixtures\Agents\OpenAiToolSearchAgent`.
+pub struct OpenAiToolSearchAgent;
+
+impl Agent for OpenAiToolSearchAgent {
+    fn instructions(&self) -> String {
+        "You are a helpful assistant.".into()
+    }
+
+    fn tools(&self) -> Vec<Arc<dyn Tool>> {
+        vec![
+            Arc::new(super::tools::NonStrictTool),
+            Arc::new(laravel_ai_rs::provider_tools::ToolSearch::new([Arc::new(super::tools::DeferredTool) as Arc<dyn Tool>])),
+        ]
+    }
+
+    fn provider(&self) -> Option<ProviderSelection> {
+        Some("openai".into())
+    }
+
+    fn model(&self) -> Option<String> {
+        Some("gpt-5.4".into())
+    }
+}

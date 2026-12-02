@@ -6,6 +6,8 @@ use super::OpenAiGateway;
 use crate::gateway::StepRequest;
 use crate::messages::{AssistantMessage, Message, ToolResultMessage, UserMessage};
 use crate::object_schema::ObjectSchema;
+use crate::lab::Lab;
+use crate::provider_tools::{FileSearch, ProviderTool, WebSearch};
 use crate::providers::Provider;
 use crate::responses::data::ToolCall;
 use crate::tool::Tool;
@@ -56,7 +58,7 @@ fn merge_shared_options(mut body: Map<String, Value>, request: &StepRequest) -> 
     let options = request.options.as_ref();
 
     if !request.tools.is_empty() {
-        let tools = map_tools(&request.tools);
+        let tools = map_tools(&request.tools, provider, OpenAiGateway::is_stateless(provider))?;
         if !tools.is_empty() {
             let choice = match options.and_then(|o| o.tool_choice.as_ref()) {
                 Some(choice) => map_tool_choice(choice),
@@ -133,8 +135,108 @@ fn map_tool_choice(choice: &ToolChoice) -> Value {
 }
 
 /// Map the given tools to OpenAI function definitions.
-fn map_tools(tools: &[std::sync::Arc<dyn Tool>]) -> Vec<Value> {
-    tools.iter().map(|tool| map_tool(tool.as_ref(), false)).collect()
+/// PHP's `MapsTools::mapTools()`: function tools, provider tools, and tool searches with
+/// their deferred tools.
+fn map_tools(tools: &[std::sync::Arc<dyn Tool>], provider: &Provider, stateless: bool) -> Result<Vec<Value>, Error> {
+    let mut mapped = Vec::new();
+    for tool in tools {
+        match tool.provider_tool() {
+            Some(ProviderTool::ToolSearch(search)) => {
+                if stateless {
+                    return Err(Error::Logic(format!(
+                        "Provider [{}] does not support tool search when response storage is disabled (store=false).",
+                        provider.name()
+                    )));
+                }
+                if search.tools.is_empty() {
+                    continue;
+                }
+                let mut entry = Map::new();
+                entry.insert("type".into(), "tool_search".into());
+                let mut options = search_options(tool.provider_tool().unwrap(), provider);
+                options.shift_remove("type");
+                entry.extend(options);
+                mapped.push(Value::Object(entry));
+                mapped.extend(search.tools.iter().map(|deferred| map_tool(deferred.as_ref(), true)));
+            }
+            Some(provider_tool) => mapped.push(map_provider_tool(provider_tool, provider)?),
+            None => mapped.push(map_tool(tool.as_ref(), false)),
+        }
+    }
+    Ok(mapped)
+}
+
+fn search_options(tool: ProviderTool<'_>, provider: &Provider) -> Map<String, Value> {
+    tool.provider_options(provider.driver())
+}
+
+fn map_provider_tool(tool: ProviderTool<'_>, provider: &Provider) -> Result<Value, Error> {
+    let (ty, options) = match tool {
+        ProviderTool::CodeExecution(_) => ("code_interpreter", code_execution_options(tool)),
+        ProviderTool::FileSearch(search) => ("file_search", file_search_options(search)),
+        ProviderTool::WebSearch(search) => ("web_search", web_search_options(search, tool)),
+        _ => {
+            return Err(Error::Runtime(format!("Provider [{}] does not support the [{}] tool.", provider.name(), tool.name())));
+        }
+    };
+    let mut entry = Map::new();
+    entry.insert("type".into(), ty.into());
+    entry.extend(options);
+    Ok(Value::Object(entry))
+}
+
+/// `OpenAiProvider::codeExecutionToolOptions()`.
+fn code_execution_options(tool: ProviderTool<'_>) -> Map<String, Value> {
+    let mut options = tool.provider_options(Lab::OpenAI.as_str());
+    options.entry("container").or_insert_with(|| json!({"type": "auto"}));
+    options
+}
+
+/// `OpenAiProvider::fileSearchToolOptions()`.
+fn file_search_options(search: &FileSearch) -> Map<String, Value> {
+    let mut options = Map::new();
+    if !search.ids().is_empty() {
+        options.insert("vector_store_ids".into(), json!(search.ids()));
+    }
+    if !search.filters.is_empty() {
+        let filters: Vec<Value> =
+            search.filters.iter().map(|f| json!({"type": f["type"], "key": f["key"], "value": f["value"]})).collect();
+        options.insert("filters".into(), json!({"type": "and", "filters": filters}));
+    }
+    options
+}
+
+/// `OpenAiProvider::webSearchToolOptions()`.
+fn web_search_options(search: &WebSearch, tool: ProviderTool<'_>) -> Map<String, Value> {
+    let mut options = tool.provider_options(Lab::OpenAI.as_str());
+
+    let mut filters = Map::new();
+    if !search.allowed_domains.is_empty() {
+        filters.insert("allowed_domains".into(), json!(search.allowed_domains));
+    }
+    if let Some(Value::Object(extra)) = options.shift_remove("filters") {
+        filters.extend(extra);
+    }
+
+    let mut mapped = Map::new();
+    if !filters.is_empty() {
+        mapped.insert("filters".into(), Value::Object(filters));
+    }
+    if search.has_location() {
+        let mut location = Map::new();
+        location.insert("type".into(), "approximate".into());
+        for (key, value) in [("city", &search.city), ("region", &search.region), ("country", &search.country)] {
+            if let Some(value) = value.as_ref().filter(|v| !v.is_empty()) {
+                location.insert(key.into(), value.clone().into());
+            }
+        }
+        mapped.insert("user_location".into(), Value::Object(location));
+    }
+    // PHP's `$mapped + $options`: the mapped keys win.
+    for (key, value) in options {
+        mapped.entry(key).or_insert(value);
+    }
+    mapped
 }
 
 fn map_tool(tool: &dyn Tool, defer: bool) -> Value {

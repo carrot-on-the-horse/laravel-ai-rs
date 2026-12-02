@@ -23,6 +23,12 @@ pub trait Tool: Send + Sync + 'static {
         false
     }
 
+    /// Set by the provider tools in [`crate::provider_tools`]; gateways map these to the
+    /// provider's built-in tools instead of function definitions.
+    fn provider_tool(&self) -> Option<crate::provider_tools::ProviderTool<'_>> {
+        None
+    }
+
     async fn handle(&self, request: ToolRequest) -> Result<String, ToolError>;
 }
 

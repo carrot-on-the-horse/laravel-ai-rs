@@ -15,6 +15,8 @@ pub mod messages;
 pub mod object_schema;
 pub mod prompt;
 pub mod promptable;
+pub mod provider_options;
+pub mod provider_tools;
 pub mod providers;
 pub mod responses;
 pub mod schema;

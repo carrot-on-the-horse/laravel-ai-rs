@@ -1,0 +1,54 @@
+//! Options a value carries per provider (PHP's `HasProviderOptions` on files and provider tools).
+
+use std::fmt;
+use std::sync::Arc;
+
+use serde_json::{Map, Value};
+
+/// A closure from a provider's driver name to its options.
+pub type ResolveOptions = dyn Fn(&str) -> Map<String, Value> + Send + Sync;
+
+/// Options keyed by provider: a fixed map, or a closure given the provider's driver name
+/// (PHP's `withProviderOptions(array|Closure)` and `withHeaders(array|Closure)`).
+#[derive(Clone, Default)]
+pub enum ProviderScoped {
+    #[default]
+    None,
+    Fixed(Map<String, Value>),
+    Resolved(Arc<ResolveOptions>),
+}
+
+impl ProviderScoped {
+    pub fn fixed(options: Value) -> Self {
+        ProviderScoped::Fixed(object(options))
+    }
+
+    pub fn using(resolve: impl Fn(&str) -> Value + Send + Sync + 'static) -> Self {
+        ProviderScoped::Resolved(Arc::new(move |provider| object(resolve(provider))))
+    }
+
+    pub fn resolve(&self, provider: &str) -> Map<String, Value> {
+        match self {
+            ProviderScoped::None => Map::new(),
+            ProviderScoped::Fixed(map) => map.clone(),
+            ProviderScoped::Resolved(resolve) => resolve(provider),
+        }
+    }
+}
+
+impl fmt::Debug for ProviderScoped {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            ProviderScoped::None => f.write_str("None"),
+            ProviderScoped::Fixed(map) => f.debug_tuple("Fixed").field(map).finish(),
+            ProviderScoped::Resolved(_) => f.write_str("Resolved(..)"),
+        }
+    }
+}
+
+pub(crate) fn object(value: Value) -> Map<String, Value> {
+    match value {
+        Value::Object(map) => map,
+        _ => Map::new(),
+    }
+}
