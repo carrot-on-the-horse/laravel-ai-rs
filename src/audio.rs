@@ -12,7 +12,7 @@ use std::sync::Arc;
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
 use crate::agent::ProviderSelection;
@@ -22,6 +22,7 @@ use crate::providers::Provider;
 use crate::responses::RawResponse;
 use crate::responses::data::{Meta, Usage};
 use crate::Error;
+use crate::queued_generation::{QueuedGenerationResponse, generation_job};
 
 /// The voice used when none is chosen.
 pub const DEFAULT_FEMALE: &str = "default-female";
@@ -160,6 +161,27 @@ impl Audio {
     pub fn assert_nothing_generated() {
         assert!(Self::recorded().is_empty(), "Unexpected audio generations were recorded.");
     }
+
+    /// The prompts a faked `queue()` recorded.
+    #[track_caller]
+    pub fn queued() -> Vec<QueuedAudioPrompt> {
+        AiManager::current().audio_fake().map(|fake| fake.queued()).unwrap_or_default()
+    }
+
+    #[track_caller]
+    pub fn assert_queued(callback: impl Fn(&QueuedAudioPrompt) -> bool) {
+        assert!(Self::queued().iter().any(callback), "An expected queued audio generation was not recorded.");
+    }
+
+    #[track_caller]
+    pub fn assert_not_queued(callback: impl Fn(&QueuedAudioPrompt) -> bool) {
+        assert!(!Self::queued().iter().any(callback), "An unexpected queued audio generation was recorded.");
+    }
+
+    #[track_caller]
+    pub fn assert_nothing_queued() {
+        assert!(Self::queued().is_empty(), "Unexpected queued audio generations were recorded.");
+    }
 }
 
 /// PHP's `PendingAudioGeneration`: configure, then `.generate().await`.
@@ -243,6 +265,20 @@ impl PendingAudioGeneration {
     pub fn with_headers_using(mut self, resolve: impl Fn(&Provider) -> Option<Value> + Send + Sync + 'static) -> Self {
         self.headers = ForProvider::Resolved(Arc::new(resolve));
         self
+    }
+
+    /// PHP's `queue()`: generate the audio on the queue. Await the result to dispatch it.
+    pub fn queue(self) -> QueuedGenerationResponse<GenerateAudio> {
+        QueuedGenerationResponse::new(Ok(GenerateAudio::new(QueuedAudioRequest {
+            text: self.text.clone(),
+            voice: self.voice.clone(),
+            instructions: self.instructions.clone(),
+            timeout: self.timeout,
+            provider: self.provider.clone(),
+            model: self.model.clone(),
+            provider_options: self.provider_options.queueable(),
+            headers: self.headers.queueable(),
+        })))
     }
 
     pub async fn generate(self) -> Result<AudioResponse, Error> {
@@ -404,14 +440,24 @@ impl From<FakeAudioResponse> for FakeAudioResponses {
 
 /// PHP's `FakeAudioGateway`.
 pub struct FakeAudioGateway {
+    queued: std::sync::Mutex<Vec<QueuedAudioPrompt>>,
     responses: FakeAudioResponses,
     index: AtomicUsize,
     prevent_stray: AtomicBool,
 }
 
 impl FakeAudioGateway {
+    /// The prompts `queue()` recorded while this fake was active.
+    pub fn queued(&self) -> Vec<QueuedAudioPrompt> {
+        self.queued.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    pub(crate) fn record_queued(&self, prompt: QueuedAudioPrompt) {
+        self.queued.lock().unwrap_or_else(|e| e.into_inner()).push(prompt);
+    }
+
     pub fn new(responses: FakeAudioResponses) -> Self {
-        Self { responses, index: AtomicUsize::new(0), prevent_stray: AtomicBool::new(false) }
+        Self { responses, index: AtomicUsize::new(0), prevent_stray: AtomicBool::new(false), queued: Default::default() }
     }
 
     pub fn prevent_stray_audio(&self) -> &Self {
@@ -440,3 +486,79 @@ impl FakeAudioGateway {
         Ok(AudioResponse::new(audio, Usage::default(), Meta::new(prompt.provider.name(), prompt.model.clone()), None))
     }
 }
+
+/// PHP's `QueuedAudioPrompt`: what a faked `queue()` records.
+#[derive(Debug, Clone)]
+pub struct QueuedAudioPrompt {
+    pub text: String,
+    pub voice: String,
+    pub instructions: Option<String>,
+    pub provider: Option<ProviderSelection>,
+    pub model: Option<String>,
+    pub timeout: u64,
+    pub provider_options: Map<String, Value>,
+}
+
+impl QueuedAudioPrompt {
+    pub fn contains(&self, needle: &str) -> bool {
+        self.text.contains(needle)
+    }
+
+    pub fn is_male(&self) -> bool {
+        self.voice == DEFAULT_MALE
+    }
+
+    pub fn is_female(&self) -> bool {
+        self.voice == DEFAULT_FEMALE
+    }
+}
+
+/// What a [`GenerateAudio`] job stores.
+#[doc(hidden)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct QueuedAudioRequest {
+    text: String,
+    voice: String,
+    instructions: Option<String>,
+    timeout: u64,
+    provider: Option<ProviderSelection>,
+    model: Option<String>,
+    provider_options: Map<String, Value>,
+    headers: Map<String, Value>,
+}
+
+impl QueuedAudioRequest {
+    async fn generate(self) -> Result<AudioResponse, Error> {
+        let mut pending = PendingAudioGeneration::new(self.text);
+        pending.voice = self.voice;
+        pending.instructions = self.instructions;
+        pending.timeout = self.timeout;
+        pending.provider = self.provider;
+        pending.model = self.model;
+        pending.provider_options = ForProvider::Fixed(self.provider_options);
+        pending.headers = ForProvider::Fixed(self.headers);
+        pending.generate().await
+    }
+
+    fn record_if_faked(&self) {
+        if let Some(fake) = AiManager::current().audio_fake() {
+            fake.record_queued(QueuedAudioPrompt {
+                text: self.text.clone(),
+                voice: self.voice.clone(),
+                instructions: self.instructions.clone(),
+                provider: self.provider.clone(),
+                model: self.model.clone(),
+                timeout: self.timeout,
+                provider_options: self.provider_options.clone(),
+            });
+        }
+    }
+}
+
+generation_job!(
+    /// The job `queue()` dispatches: generates the audio (PHP's `GenerateAudio`).
+    GenerateAudio,
+    QueuedAudioRequest,
+    AudioResponse,
+    "laravel_ai.generate_audio"
+);
