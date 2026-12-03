@@ -230,7 +230,7 @@ pub(crate) fn json_schema_response_format(schema: &SchemaProperties, strict: boo
 
 /// PHP's `ComposesSchemaInstructions::composeInstructions()`: the instructions, followed by
 /// an instruction to answer with JSON matching the schema.
-pub(crate) fn compose_instructions(instructions: Option<&str>, schema: Option<&SchemaProperties>) -> Option<String> {
+pub fn compose_instructions(instructions: Option<&str>, schema: Option<&SchemaProperties>) -> Option<String> {
     let Some(schema) = schema.filter(|s| !s.is_empty()) else {
         return instructions.map(str::to_string);
     };

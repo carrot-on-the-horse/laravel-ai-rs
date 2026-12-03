@@ -33,7 +33,7 @@ pub(crate) fn create_client(
 }
 
 /// Error-classification hooks a gateway may override (PHP's protected methods on the trait).
-pub(crate) trait FailoverErrors {
+pub trait FailoverErrors {
     fn overloaded_status_codes(&self) -> &[u16] {
         &[502, 503, 504, 520, 522, 524]
     }
@@ -101,7 +101,7 @@ fn prepare<G: FailoverErrors + Clone + Send + Sync + 'static>(gateway: &G, reque
 
 /// Send the request, retrying once after a short `Retry-After`, and turn failures into the
 /// failover-aware errors PHP's `withErrorHandling` throws.
-pub(crate) async fn with_error_handling<G: FailoverErrors + Clone + Send + Sync + 'static>(
+pub async fn with_error_handling<G: FailoverErrors + Clone + Send + Sync + 'static>(
     gateway: &G,
     provider_name: &str,
     request: PendingRequest,
