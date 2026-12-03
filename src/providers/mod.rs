@@ -271,6 +271,8 @@ fn default_text_model(driver: &str, kind: &str) -> &'static str {
         ("gemini", "cheapest") => "gemini-3.1-flash-lite",
         ("gemini", "smartest") => "gemini-4-carbon",
         ("gemini", _) => "gemini-4-hydrogen",
+        ("deepseek", "smartest") => "deepseek-v4-pro",
+        ("deepseek", _) => "deepseek-flash",
         _ => "",
     }
 }

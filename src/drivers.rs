@@ -12,6 +12,7 @@ pub(crate) fn text_gateway(driver: &str, _settings: &Map<String, Value>) -> Opti
         "openai" => Some(Arc::new(crate::gateway::openai::OpenAiGateway::new())),
         "anthropic" => Some(Arc::new(crate::gateway::anthropic::AnthropicGateway::new())),
         "gemini" => Some(Arc::new(crate::gateway::gemini::GeminiGateway::new())),
+        "deepseek" => Some(Arc::new(crate::gateway::deepseek::DeepSeekGateway::new())),
         _ => None,
     }
 }
