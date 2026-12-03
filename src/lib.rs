@@ -35,6 +35,7 @@ pub mod reranking;
 pub mod responses;
 pub mod schema;
 pub mod similarity_search;
+pub mod skills;
 pub mod stores;
 pub mod streaming;
 mod service_provider;

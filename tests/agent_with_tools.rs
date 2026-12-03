@@ -4,13 +4,16 @@
 //! `AgentExt::with_tools_from`. An agent is moved into the prompt it sends, so "runtime tools
 //! persist across invocations of the same instance" prompts clones of one configured agent.
 //!
-//! Skipped: "an agent with skills receives the load skill tool" and "an agent declaring a load
-//! skill tool has its skills merged into it with a warning": skills and the `LoadSkill` tool
-//! are not ported yet.
+//! PHP's `HasSkills` is `Agent::skills()`. `Log::spy()` is a `tracing` subscriber recording the
+//! warnings logged while the prompt runs.
+//!
+//! Skipped: none.
 
 mod common;
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
+
+use tracing::instrument::WithSubscriber;
 
 use common::agents::{AssistantAgent, NamedToolAgent};
 use common::tools::{ApprovableNumberGenerator, FixedNumberGenerator, NamedTool};
@@ -22,6 +25,8 @@ use laravel_ai_rs::approvals::Decisions;
 use laravel_ai_rs::middleware::{Next, PendingStep, middleware};
 use laravel_ai_rs::prompt::AgentPrompt;
 use laravel_ai_rs::responses::data::ToolCall;
+use laravel_ai_rs::skills::{Skill, SkillSource};
+use laravel_ai_rs::tools::LoadSkill;
 use laravel_ai_rs::{Agent, AgentExt, Error, Promptable, Tool};
 use serde_json::{Map, Value, json};
 
@@ -229,4 +234,115 @@ async fn a_resume_prompt_keeps_its_tools_when_middleware_attempts_a_swap(_app: A
     let names = |prompt: &AgentPrompt| prompt.tools().iter().map(|t| t.name()).collect::<Vec<_>>();
     assert_eq!(names(&swapped), names(&prompt));
     assert_eq!(names(&swapped), ["ApprovableNumberGenerator"]);
+}
+
+#[laravel::test(app = app)]
+async fn an_agent_with_skills_receives_the_load_skill_tool(_app: Application) {
+    struct SkilledAgent;
+
+    impl Agent for SkilledAgent {
+        fn instructions(&self) -> String {
+            "You are a helpful assistant.".into()
+        }
+
+        fn skills(&self) -> Vec<SkillSource> {
+            vec![Skill::new("pdf", "Extract PDF text.", "Use pdftotext.").into()]
+        }
+    }
+
+    SkilledAgent::fake([skill_call("call_1", "pdf"), "Done.".into()]);
+
+    let response = SkilledAgent.prompt("Read the PDF").await.unwrap();
+
+    assert_eq!(response.tool_results[0].result, json!("<skill_content name=\"pdf\">\nUse pdftotext.\n</skill_content>"));
+}
+
+#[laravel::test(app = app)]
+async fn an_agent_declaring_a_load_skill_tool_has_its_skills_merged_into_it_with_a_warning(_app: Application) {
+    struct SkilledToolAgent;
+
+    impl Agent for SkilledToolAgent {
+        fn instructions(&self) -> String {
+            "You are a helpful assistant.".into()
+        }
+
+        fn max_steps(&self) -> Option<u32> {
+            Some(3)
+        }
+
+        fn tools(&self) -> Vec<Arc<dyn Tool>> {
+            vec![Arc::new(LoadSkill::new([Skill::new("pdf", "Extract PDF text.", "Use pdftotext.")]))]
+        }
+
+        fn skills(&self) -> Vec<SkillSource> {
+            vec![Skill::new("csv", "Parse CSV files.", "Use fgetcsv.").into()]
+        }
+    }
+
+    SkilledToolAgent::fake([skill_call("call_1", "pdf"), skill_call("call_2", "csv"), "Done.".into()]);
+
+    let warnings = Arc::new(Mutex::new(Vec::new()));
+    let response = SkilledToolAgent
+        .prompt("Read both files")
+        .send()
+        .with_subscriber(Warnings(warnings.clone()))
+        .await
+        .unwrap();
+
+    assert_eq!(
+        results(&response),
+        [
+            json!("<skill_content name=\"pdf\">\nUse pdftotext.\n</skill_content>"),
+            json!("<skill_content name=\"csv\">\nUse fgetcsv.\n</skill_content>"),
+        ]
+    );
+    assert_eq!(
+        *warnings.lock().unwrap(),
+        ["Agent [SkilledToolAgent] declares both skills and a LoadSkill tool; its skills were merged into that tool."]
+    );
+}
+
+fn skill_call(id: &str, skill: &str) -> FakeResponse {
+    let mut arguments = Map::new();
+    arguments.insert("name".into(), json!(skill));
+    ToolCall::new(id, "LoadSkill", arguments).into()
+}
+
+/// `Log::spy()`: records the messages of the warnings logged.
+struct Warnings(Arc<Mutex<Vec<String>>>);
+
+struct MessageVisitor<'a>(&'a mut String);
+
+impl tracing::field::Visit for MessageVisitor<'_> {
+    fn record_debug(&mut self, field: &tracing::field::Field, value: &dyn std::fmt::Debug) {
+        if field.name() == "message" {
+            *self.0 = format!("{value:?}");
+        }
+    }
+}
+
+impl tracing::Subscriber for Warnings {
+    fn enabled(&self, _: &tracing::Metadata<'_>) -> bool {
+        true
+    }
+
+    fn new_span(&self, _: &tracing::span::Attributes<'_>) -> tracing::span::Id {
+        tracing::span::Id::from_u64(1)
+    }
+
+    fn record(&self, _: &tracing::span::Id, _: &tracing::span::Record<'_>) {}
+
+    fn record_follows_from(&self, _: &tracing::span::Id, _: &tracing::span::Id) {}
+
+    fn event(&self, event: &tracing::Event<'_>) {
+        if *event.metadata().level() == tracing::Level::WARN {
+            let mut message = String::new();
+            event.record(&mut MessageVisitor(&mut message));
+            self.0.lock().unwrap().push(message);
+        }
+    }
+
+    fn enter(&self, _: &tracing::span::Id) {}
+
+    fn exit(&self, _: &tracing::span::Id) {}
 }

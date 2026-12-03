@@ -53,6 +53,9 @@ pub enum Error {
     /// PHP's `ToolExecutionException`: a tool's own handler failed, with the handler's message.
     #[error("{0}")]
     ToolExecution(String),
+    /// Symfony's YAML `ParseException`: a skill's frontmatter is not valid YAML.
+    #[error("{0}")]
+    Parse(String),
     /// A run paused for tool approval, but the agent keeps no history to resume it from.
     #[error("Tool approval requires a conversational agent so pending tool calls can be resumed from history.")]
     ApprovalNotResumable,

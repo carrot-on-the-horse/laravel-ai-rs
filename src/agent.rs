@@ -111,6 +111,12 @@ pub trait Agent: Send + Sync + 'static {
         Vec::new()
     }
 
+    /// `HasSkills::skills()`: the skills the agent may load, offered through a
+    /// [`crate::tools::LoadSkill`] tool.
+    fn skills(&self) -> Vec<crate::skills::SkillSource> {
+        Vec::new()
+    }
+
     /// `HasStructuredOutput::schema()`: the properties of the structured response object.
     fn schema(&self) -> Option<Vec<(String, Type)>> {
         None
@@ -287,9 +293,13 @@ impl<A: Agent> Agent for Configured<A> {
     }
     fn tools(&self) -> Vec<Arc<dyn Tool>> {
         match &self.tools {
-            Some(tools) => tools(self.inner.tools()),
+            Some(tools) => tools(declared_tools(&self.inner)),
             None => self.inner.tools(),
         }
+    }
+    /// Runtime tools already hold the tool that loads the skills.
+    fn skills(&self) -> Vec<crate::skills::SkillSource> {
+        if self.tools.is_some() { Vec::new() } else { self.inner.skills() }
     }
     fn schema(&self) -> Option<Vec<(String, Type)>> {
         self.inner.schema()
@@ -345,6 +355,11 @@ impl<A: Agent> Agent for Configured<A> {
     fn middleware(&self) -> Vec<Arc<dyn StepMiddleware>> {
         self.middleware.clone().unwrap_or_else(|| self.inner.middleware())
     }
+}
+
+/// PHP's `declaredTools()`: the agent's tools, with the tool that loads its skills.
+pub fn declared_tools(agent: &dyn Agent) -> Vec<Arc<dyn Tool>> {
+    crate::tools::LoadSkill::merge_into(agent.tools(), agent)
 }
 
 pub(crate) fn short_type_name<T: ?Sized>() -> String {

@@ -49,6 +49,12 @@ pub trait Tool: Send + Sync + 'static {
         Some(crate::approvals::Approval::default())
     }
 
+    #[doc(hidden)]
+    /// The tool as a [`crate::tools::LoadSkill`], so an agent's skills can be merged into it.
+    fn as_load_skill(&self) -> Option<&crate::tools::LoadSkill> {
+        None
+    }
+
     async fn handle(&self, request: ToolRequest) -> Result<String, ToolError>;
 }
 
@@ -124,6 +130,10 @@ impl Tool for ApprovalOverride {
 
     fn needs_approval(&self, _request: &ToolRequest) -> Option<crate::approvals::Approval> {
         self.approval.clone()
+    }
+
+    fn as_load_skill(&self) -> Option<&crate::tools::LoadSkill> {
+        self.tool.as_load_skill()
     }
 
     async fn handle(&self, request: ToolRequest) -> Result<String, ToolError> {

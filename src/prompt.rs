@@ -70,7 +70,7 @@ impl AgentPrompt {
 
     /// The tools the run uses: the prompt's own, else the agent's.
     pub fn tools(&self) -> Vec<Arc<dyn crate::tool::Tool>> {
-        self.tools.clone().unwrap_or_else(|| self.agent.tools())
+        self.tools.clone().unwrap_or_else(|| crate::agent::declared_tools(&*self.agent))
     }
 
     pub fn has_approval_decisions(&self) -> bool {
