@@ -180,6 +180,19 @@ impl File {
         }
     }
 
+    /// PHP's constructor checks: a path, URL or base64 content must not be blank.
+    pub fn validate(&self) -> Result<(), Error> {
+        let kind = self.kind.as_str();
+        let message = match &self.source {
+            FileSource::Base64(data) if data.trim().is_empty() => format!("Base64 {kind} content cannot be empty."),
+            FileSource::Local { path, .. } if path.to_string_lossy().trim().is_empty() => format!("{} file path cannot be empty.", self.kind.label()),
+            FileSource::Stored { path, .. } if path.trim().is_empty() => format!("{} file path cannot be empty.", self.kind.label()),
+            FileSource::Remote(url) if url.trim().is_empty() => format!("Remote {kind} URL cannot be empty."),
+            _ => return Ok(()),
+        };
+        Err(Error::invalid(message))
+    }
+
     /// The mime type that was set explicitly, without detecting one.
     pub fn declared_mime_type(&self) -> Option<&str> {
         self.mime.as_deref()
