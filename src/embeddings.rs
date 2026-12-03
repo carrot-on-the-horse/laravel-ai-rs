@@ -211,7 +211,7 @@ impl Embeddings {
 }
 
 /// A float in `[0, 1)` from a splitmix64 sequence, which is plenty for fake vectors.
-fn random_unit() -> f64 {
+pub(crate) fn random_unit() -> f64 {
     use std::sync::atomic::AtomicU64;
     static STATE: AtomicU64 = AtomicU64::new(0);
     let seed = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos() as u64).unwrap_or(0);

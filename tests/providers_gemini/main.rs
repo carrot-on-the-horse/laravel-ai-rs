@@ -4,6 +4,7 @@
 mod common;
 
 mod agent_fake;
+mod classification;
 mod audio;
 mod error_handling;
 mod image_generation;

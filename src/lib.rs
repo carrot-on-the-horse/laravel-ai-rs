@@ -3,6 +3,7 @@
 pub mod agent;
 pub mod anonymous_agent;
 pub mod approvals;
+pub mod classification;
 pub mod config;
 mod drivers;
 pub mod audio;
@@ -34,6 +35,7 @@ pub mod tool_choice;
 pub use agent::Agent;
 pub use anonymous_agent::{AnonymousAgent, agent};
 pub use audio::Audio;
+pub use classification::Classification;
 pub use embeddings::Embeddings;
 pub use transcription::Transcription;
 pub use error::Error;

@@ -7,6 +7,7 @@ use std::sync::{Arc, Mutex};
 
 use crate::config::AiConfig;
 use crate::audio::{AudioPrompt, FakeAudioGateway};
+use crate::classification::{ClassificationPrompt, FakeClassificationGateway};
 use crate::image::{FakeImageGateway, ImagePrompt};
 use crate::transcription::{FakeTranscriptionGateway, TranscriptionPrompt};
 use crate::embeddings::{EmbeddingsPrompt, FakeEmbeddingGateway};
@@ -30,6 +31,8 @@ pub struct AiState {
     recorded_audio: Mutex<Vec<AudioPrompt>>,
     transcriptions_fake: Mutex<Option<Arc<FakeTranscriptionGateway>>>,
     recorded_transcriptions: Mutex<Vec<TranscriptionPrompt>>,
+    classification_fake: Mutex<Option<Arc<FakeClassificationGateway>>>,
+    recorded_classifications: Mutex<Vec<ClassificationPrompt>>,
 }
 
 #[derive(Clone)]
@@ -166,5 +169,23 @@ impl AiManager {
 
     pub fn recorded_transcriptions(&self) -> Vec<TranscriptionPrompt> {
         self.state().recorded_transcriptions.lock().unwrap().clone()
+    }
+
+    pub fn fake_classification(&self, gateway: FakeClassificationGateway) -> Arc<FakeClassificationGateway> {
+        let gateway = Arc::new(gateway);
+        *self.state().classification_fake.lock().unwrap() = Some(gateway.clone());
+        gateway
+    }
+
+    pub fn classification_fake(&self) -> Option<Arc<FakeClassificationGateway>> {
+        self.state().classification_fake.lock().unwrap().clone()
+    }
+
+    pub fn record_classification(&self, prompt: ClassificationPrompt) {
+        self.state().recorded_classifications.lock().unwrap().push(prompt);
+    }
+
+    pub fn recorded_classifications(&self) -> Vec<ClassificationPrompt> {
+        self.state().recorded_classifications.lock().unwrap().clone()
     }
 }

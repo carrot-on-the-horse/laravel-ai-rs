@@ -48,3 +48,10 @@ pub(crate) fn transcription_gateway(driver: &str) -> Option<Arc<dyn crate::trans
         _ => None,
     }
 }
+
+pub(crate) fn classification_gateway(driver: &str) -> Option<Arc<dyn crate::classification::ClassificationGateway>> {
+    match driver {
+        "gemini" => Some(Arc::new(crate::gateway::gemini::GeminiGateway::new())),
+        _ => None,
+    }
+}

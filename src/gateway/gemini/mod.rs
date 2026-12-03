@@ -4,6 +4,7 @@
 //! classification, files and stores come with their tests.
 
 mod attachments;
+pub(crate) mod classification;
 mod request;
 mod response;
 mod stream;

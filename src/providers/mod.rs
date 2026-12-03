@@ -5,6 +5,7 @@ use std::sync::Arc;
 use serde_json::{Map, Value};
 
 use crate::gateway::TextGateway;
+use crate::Error;
 
 /// A configured provider: its settings and the gateway that talks to its API.
 pub struct Provider {
@@ -129,6 +130,35 @@ impl Provider {
             _ => "",
         }
         .to_string()
+    }
+
+    /// Whether the driver answers classification questions (PHP's `ClassificationProvider`).
+    pub fn supports_classification(&self) -> bool {
+        matches!(self.driver(), "typesafe" | "openai" | "openai-compatible" | "openrouter" | "gemini")
+    }
+
+    pub fn supports_classification_attachments(&self) -> bool {
+        self.supports_classification()
+    }
+
+    pub fn default_classification_model(&self) -> Result<String, Error> {
+        if let Some(model) = self.config.get("models").and_then(|m| m.pointer("/classification/default")).and_then(Value::as_str) {
+            return Ok(model.to_string());
+        }
+        Ok(match self.driver() {
+            "gemini" => "gemini-decision-1",
+            "openai" => "gpt-6-luna",
+            "openrouter" => "~typesafe/jev-latest",
+            "typesafe" => "jev-latest",
+            "openai-compatible" => {
+                return Err(Error::invalid(format!(
+                    "The [{}] openai-compatible provider requires a default classification model. Set [models.classification.default] in its configuration or pass a model explicitly.",
+                    self.name()
+                )));
+            }
+            _ => "",
+        }
+        .to_string())
     }
 
     pub fn default_image_model(&self) -> String {
