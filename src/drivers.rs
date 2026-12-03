@@ -23,6 +23,7 @@ pub(crate) fn text_gateway(driver: &str, _settings: &Map<String, Value>) -> Opti
         "openrouter" => Some(Arc::new(crate::gateway::openrouter::OpenRouterGateway::new())),
         "open-responses" => Some(Arc::new(crate::gateway::open_responses::OpenResponsesGateway::new())),
         "bedrock" => Some(Arc::new(crate::gateway::bedrock::BedrockGateway::new())),
+        "laravel-cloud" => Some(Arc::new(crate::gateway::laravel_cloud::LaravelCloudGateway::new())),
         _ => None,
     }
 }

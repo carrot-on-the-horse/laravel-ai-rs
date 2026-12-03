@@ -24,6 +24,7 @@ pub mod text_loop;
 pub mod xai;
 pub mod azure;
 pub mod bedrock;
+pub mod laravel_cloud;
 
 pub use structured::decode_structured_output;
 

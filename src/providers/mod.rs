@@ -368,6 +368,9 @@ fn default_text_model(driver: &str, kind: &str) -> &'static str {
         ("bedrock", "cheapest") => "global.anthropic.claude-haiku-5-5",
         ("bedrock", "smartest") => "global.anthropic.claude-opus-5-5",
         ("bedrock", _) => "global.anthropic.claude-sonnet-5-5",
+        ("laravel-cloud", "cheapest") => "anthropic/claude-haiku-4-5",
+        ("laravel-cloud", "smartest") => "anthropic/claude-opus-5-5",
+        ("laravel-cloud", _) => "anthropic/claude-sonnet-5",
         _ => "",
     }
 }

@@ -8,7 +8,7 @@ use serde_json::{Map, Value};
 use super::AnthropicGateway;
 use super::request;
 use super::response::{build_step_response, extract_finish_reason, extract_usage, is_provider_tool_result_block, is_tool_block, text_separator};
-use crate::gateway::http::with_error_handling_streamed;
+use crate::gateway::http::{FailoverErrors, with_error_handling_streamed};
 use crate::gateway::{StepRequest, StepResponse};
 use crate::messages::Message;
 use crate::providers::Provider;
@@ -18,7 +18,12 @@ use crate::streaming::sse::json_events;
 use crate::streaming::{StepItem, StreamEvent};
 use crate::Error;
 
-pub(super) fn stream_step(gateway: Arc<AnthropicGateway>, invocation_id: String, request: StepRequest) -> BoxStream<'static, Result<StepItem, Error>> {
+/// Stream one step, classifying failures with `gateway`'s hooks (Laravel Cloud reuses this).
+pub(crate) fn stream_step<G: FailoverErrors + Clone + Send + Sync + 'static>(
+    gateway: Arc<G>,
+    invocation_id: String,
+    request: StepRequest,
+) -> BoxStream<'static, Result<StepItem, Error>> {
     try_stream! {
         let body = request::build_body(&request).await?;
         let mut body = request::with_eager_input_streaming(request::with_container(body, &request.context));

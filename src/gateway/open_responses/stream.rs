@@ -8,7 +8,7 @@ use serde_json::{Map, Value};
 
 use super::OpenResponsesGateway;
 use super::response::{extract_finish_reason, extract_provider_tool_calls, extract_reasoning, extract_usage};
-use crate::gateway::http::with_error_handling_streamed;
+use crate::gateway::http::{FailoverErrors, with_error_handling_streamed};
 use crate::gateway::{StepRequest, StepResponse};
 use crate::providers::Provider;
 use crate::responses::data::{Meta, ToolCall, UrlCitation};
@@ -26,7 +26,12 @@ struct PendingCall {
     reasoning: Option<Value>,
 }
 
-pub(super) fn stream_step(gateway: Arc<OpenResponsesGateway>, invocation_id: String, request: StepRequest) -> BoxStream<'static, Result<StepItem, Error>> {
+/// Stream one step, classifying failures with `gateway`'s hooks (Laravel Cloud reuses this).
+pub(crate) fn stream_step<G: FailoverErrors + Clone + Send + Sync + 'static>(
+    gateway: Arc<G>,
+    invocation_id: String,
+    request: StepRequest,
+) -> BoxStream<'static, Result<StepItem, Error>> {
     try_stream! {
         OpenResponsesGateway::require_model(&request)?;
         let mut body = super::request::build_step_body(&request).await?;

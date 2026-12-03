@@ -71,9 +71,20 @@ impl AnthropicGateway {
 #[async_trait::async_trait]
 impl TextGateway for AnthropicGateway {
     async fn generate_text_step(&self, request: StepRequest) -> Result<StepResponse, Error> {
+        Self::generate_step_with(self, request).await
+    }
+
+    fn generate_stream_step(self: Arc<Self>, invocation_id: String, request: StepRequest) -> BoxStream<'static, Result<StepItem, Error>> {
+        stream::stream_step(self, invocation_id, request)
+    }
+}
+
+impl AnthropicGateway {
+    /// One step, classifying failures with `hooks` (Laravel Cloud reuses this).
+    pub(crate) async fn generate_step_with<G: FailoverErrors + Clone + Send + Sync + 'static>(hooks: &G, request: StepRequest) -> Result<StepResponse, Error> {
         let body = request::with_container(request::build_body(&request).await?, &request.context);
         let http = Self::client(&request.provider, request.timeout).post("messages").json(&body);
-        let response = with_error_handling(self, request.provider.name(), http).await?;
+        let response = with_error_handling(hooks, request.provider.name(), http).await?;
         let data: Value = response.json().map_err(Error::Request)?;
 
         response::validate_text_response(&data)?;
@@ -84,7 +95,12 @@ impl TextGateway for AnthropicGateway {
         Ok(step)
     }
 
-    fn generate_stream_step(self: Arc<Self>, invocation_id: String, request: StepRequest) -> BoxStream<'static, Result<StepItem, Error>> {
-        stream::stream_step(self, invocation_id, request)
+    /// Stream one step, classifying failures with `hooks` (Laravel Cloud reuses this).
+    pub(crate) fn stream_step_with<G: FailoverErrors + Clone + Send + Sync + 'static>(
+        hooks: Arc<G>,
+        invocation_id: String,
+        request: StepRequest,
+    ) -> BoxStream<'static, Result<StepItem, Error>> {
+        stream::stream_step(hooks, invocation_id, request)
     }
 }
