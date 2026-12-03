@@ -8,6 +8,8 @@ pub(crate) mod classification;
 mod files;
 mod stores;
 mod request;
+
+pub use request::map_tools;
 mod response;
 mod stream;
 

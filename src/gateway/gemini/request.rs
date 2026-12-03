@@ -224,7 +224,7 @@ fn map_tool_result_message(message: &ToolResultMessage, input: &mut Vec<Value>) 
 }
 
 /// PHP's `MapsTools::mapTools()`.
-pub(super) fn map_tools(tools: &[Arc<dyn Tool>], provider: &Provider) -> Result<Vec<Value>, Error> {
+pub fn map_tools(tools: &[Arc<dyn Tool>], provider: &Provider) -> Result<Vec<Value>, Error> {
     tools
         .iter()
         .map(|tool| match tool.provider_tool() {

@@ -2,6 +2,8 @@
 //! through the Responses API, and image generation.
 
 mod request;
+
+pub use request::map_tools;
 mod response;
 mod stream;
 

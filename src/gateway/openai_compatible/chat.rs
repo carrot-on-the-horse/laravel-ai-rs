@@ -267,7 +267,7 @@ pub(crate) fn map_tools<G: ChatCompletions>(gateway: &G, tools: &[Arc<dyn Tool>]
 }
 
 /// PHP's `mapTool()`: a function definition.
-pub(crate) fn map_tool(tool: &dyn Tool, strict: bool) -> Value {
+pub fn map_tool(tool: &dyn Tool, strict: bool) -> Value {
     let schema = tool.schema();
     let schema = if schema.is_empty() { Value::Object(Map::new()) } else { ObjectSchema::new(schema).to_schema() };
     let mut definition = json!({

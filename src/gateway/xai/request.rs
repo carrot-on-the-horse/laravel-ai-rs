@@ -90,7 +90,8 @@ fn map_tool_choice(choice: &ToolChoice) -> Value {
     }
 }
 
-fn map_tools(tools: &[std::sync::Arc<dyn Tool>], provider: &Provider) -> Result<Vec<Value>, Error> {
+/// PHP's xAI `MapsTools::mapTools()`.
+pub fn map_tools(tools: &[std::sync::Arc<dyn Tool>], provider: &Provider) -> Result<Vec<Value>, Error> {
     tools
         .iter()
         .map(|tool| match tool.provider_tool() {
