@@ -11,6 +11,7 @@ mod common;
 use std::sync::{Arc, Mutex};
 
 use common::agents::{AssistantAgent, RememberingAssistantAgent, StructuredAgent};
+use common::conversation_store::FakeConversationStore;
 use common::tools::{FixedNumberGenerator, NamedTool};
 use laravel::event::{self, Event};
 use laravel::testing::prelude::*;
@@ -25,9 +26,6 @@ use laravel_ai_rs::provider_tools::WebSearch;
 use laravel_ai_rs::responses::data::{FinishReason, Meta, TextUsage, ToolCall};
 use laravel_ai_rs::streaming::StreamEvent;
 use laravel_ai_rs::conversations::{ConversationStore, DatabaseConversationStore, Participant, ParticipantKey, RemembersConversations, use_store};
-use laravel_ai_rs::prompt::AgentPrompt;
-use laravel_ai_rs::responses::AgentResponse;
-use laravel_ai_rs::responses::data::ToolResult;
 use laravel_ai_rs::{Agent, AgentExt, Error, Promptable, Tool, ToolChoice};
 use serde_json::{Map, Value, json};
 
@@ -552,44 +550,6 @@ async fn agent_middleware_that_fails_before_the_model_is_called_fails_the_run_wi
     assert!(matches!(&error, Error::Runtime(m) if m == "Blocked by middleware."), "{error:?}");
     events.assert_not_dispatched::<StepFailed>();
     events.assert_dispatched_where::<AgentFailed>(|event| event.failure.message == "Blocked by middleware.");
-}
-
-/// tests/Fixtures/FakeConversationStore.php
-struct FakeConversationStore;
-
-#[async_trait::async_trait]
-impl ConversationStore for FakeConversationStore {
-    async fn latest_conversation_id(&self, _: &str, _: &ParticipantKey, _: &str) -> Result<Option<String>, Error> {
-        Ok(None)
-    }
-
-    async fn store_conversation(&self, _: Option<&str>, _: Option<&ParticipantKey>, _: &str, id: Option<String>) -> Result<String, Error> {
-        Ok(id.unwrap_or_else(|| "conversation-123".into()))
-    }
-
-    async fn store_user_message(&self, _: &str, _: Option<&str>, _: Option<&ParticipantKey>, _: &str, _: &UserMessage) -> Result<String, Error> {
-        Ok("user-message-123".into())
-    }
-
-    async fn store_assistant_message(
-        &self,
-        _: &str,
-        _: Option<&str>,
-        _: Option<&ParticipantKey>,
-        _: &AgentPrompt,
-        _: &AgentResponse,
-        _: Option<&Error>,
-    ) -> Result<Option<String>, Error> {
-        Ok(Some("assistant-message-123".into()))
-    }
-
-    async fn latest_conversation_messages(&self, _: &str, _: usize) -> Result<Vec<Message>, Error> {
-        Ok(Vec::new())
-    }
-
-    async fn store_approval_results(&self, _: &str, _: &[ToolResult]) -> Result<(), Error> {
-        Ok(())
-    }
 }
 
 fn user() -> Participant {

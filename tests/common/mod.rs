@@ -33,6 +33,7 @@ pub fn create() -> Application {
 pub mod assert;
 pub mod agents;
 pub mod anthropic;
+pub mod conversation_store;
 pub mod gemini;
 pub mod openai;
 pub mod protocol;

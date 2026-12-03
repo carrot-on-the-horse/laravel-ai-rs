@@ -210,3 +210,20 @@ pub fn app() -> Application {
 pub fn runtime(message: &str) -> Error {
     Error::Runtime(message.into())
 }
+
+/// PHP's `new ConversationMessage([...])`: a stored message from its attributes.
+pub fn stored(attributes: Value) -> laravel_ai_rs::conversations::StoredMessage {
+    let list = |key: &str| attributes.get(key).and_then(Value::as_array).cloned().unwrap_or_default();
+    let object = |key: &str| attributes.get(key).and_then(Value::as_object).cloned().unwrap_or_default();
+    laravel_ai_rs::conversations::StoredMessage {
+        id: attributes["id"].as_str().unwrap_or_default().into(),
+        role: attributes["role"].as_str().unwrap_or_default().into(),
+        content: attributes["content"].as_str().unwrap_or_default().into(),
+        created_at: None,
+        usage: object("usage"),
+        meta: object("meta"),
+        steps: list("steps"),
+        status: Default::default(),
+        attachments: list("attachments"),
+    }
+}
