@@ -20,6 +20,10 @@ pub(crate) fn text_gateway(driver: &str, _settings: &Map<String, Value>) -> Opti
         "xai" => Some(Arc::new(crate::gateway::xai::XaiGateway::new())),
         "openai-compatible" => Some(Arc::new(crate::gateway::openai_compatible::OpenAiCompatibleGateway::new())),
         "azure" => Some(Arc::new(crate::gateway::azure::AzureOpenAiGateway::new())),
+        "openrouter" => Some(Arc::new(crate::gateway::openrouter::OpenRouterGateway::new())),
+        "open-responses" => Some(Arc::new(crate::gateway::open_responses::OpenResponsesGateway::new())),
+        "bedrock" => Some(Arc::new(crate::gateway::bedrock::BedrockGateway::new())),
+        "laravel-cloud" => Some(Arc::new(crate::gateway::laravel_cloud::LaravelCloudGateway::new())),
         _ => None,
     }
 }
@@ -35,6 +39,8 @@ pub(crate) fn embedding_gateway(driver: &str) -> Option<Arc<dyn EmbeddingGateway
         "ollama" => Some(Arc::new(crate::gateway::ollama::OllamaGateway::new())),
         "openai-compatible" => Some(Arc::new(crate::gateway::openai_compatible::OpenAiCompatibleGateway::new())),
         "azure" => Some(Arc::new(crate::gateway::azure::AzureOpenAiGateway::new())),
+        "openrouter" => Some(Arc::new(crate::gateway::openrouter::OpenRouterGateway::new())),
+        "bedrock" => Some(Arc::new(crate::gateway::bedrock::BedrockGateway::new())),
         _ => None,
     }
 }
@@ -45,6 +51,8 @@ pub(crate) fn image_gateway(driver: &str) -> Option<Arc<dyn crate::image::ImageG
         "gemini" => Some(Arc::new(crate::gateway::gemini::GeminiGateway::new())),
         "xai" => Some(Arc::new(crate::gateway::xai::XaiImageGateway)),
         "azure" => Some(Arc::new(crate::gateway::azure::AzureOpenAiGateway::new())),
+        "openrouter" => Some(Arc::new(crate::gateway::openrouter::OpenRouterGateway::new())),
+        "bedrock" => Some(Arc::new(crate::gateway::bedrock::BedrockGateway::new())),
         _ => None,
     }
 }
@@ -55,6 +63,7 @@ pub(crate) fn audio_gateway(driver: &str) -> Option<Arc<dyn crate::audio::AudioG
         "gemini" => Some(Arc::new(crate::gateway::gemini::GeminiGateway::new())),
         "eleven" => Some(Arc::new(crate::gateway::elevenlabs::ElevenLabsGateway)),
         "mistral" => Some(Arc::new(crate::gateway::mistral::MistralGateway::new())),
+        "openrouter" => Some(Arc::new(crate::gateway::openrouter::OpenRouterGateway::new())),
         _ => None,
     }
 }
@@ -67,6 +76,7 @@ pub(crate) fn transcription_gateway(driver: &str) -> Option<Arc<dyn crate::trans
         "mistral" => Some(Arc::new(crate::gateway::mistral::MistralGateway::new())),
         "groq" => Some(Arc::new(crate::gateway::groq::GroqGateway::new())),
         "openai-compatible" => Some(Arc::new(crate::gateway::openai_compatible::OpenAiCompatibleGateway::new())),
+        "openrouter" => Some(Arc::new(crate::gateway::openrouter::OpenRouterGateway::new())),
         _ => None,
     }
 }
@@ -75,6 +85,7 @@ pub(crate) fn classification_gateway(driver: &str) -> Option<Arc<dyn crate::clas
     match driver {
         "gemini" => Some(Arc::new(crate::gateway::gemini::GeminiGateway::new())),
         "openai-compatible" => Some(Arc::new(crate::gateway::openai_compatible::OpenAiCompatibleClassificationGateway)),
+        "openrouter" => Some(Arc::new(crate::gateway::openrouter::OpenRouterClassificationGateway)),
         _ => None,
     }
 }
@@ -83,6 +94,7 @@ pub(crate) fn file_gateway(driver: &str) -> Option<Arc<dyn crate::files::FileGat
     match driver {
         "gemini" => Some(Arc::new(crate::gateway::gemini::GeminiGateway::new())),
         "azure" => Some(Arc::new(crate::gateway::azure::AzureOpenAiGateway::new())),
+        "openrouter" => Some(Arc::new(crate::gateway::openrouter::OpenRouterFileGateway)),
         _ => None,
     }
 }
@@ -100,6 +112,8 @@ pub(crate) fn reranking_gateway(driver: &str) -> Option<Arc<dyn crate::reranking
         "cohere" => Some(Arc::new(crate::gateway::cohere::CohereGateway)),
         "jina" => Some(Arc::new(crate::gateway::jina::JinaGateway)),
         "voyageai" => Some(Arc::new(crate::gateway::voyageai::VoyageAiGateway)),
+        "openrouter" => Some(Arc::new(crate::gateway::openrouter::OpenRouterGateway::new())),
+        "bedrock" => Some(Arc::new(crate::gateway::bedrock::BedrockGateway::new())),
         _ => None,
     }
 }

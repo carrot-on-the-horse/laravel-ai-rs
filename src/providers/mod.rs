@@ -74,6 +74,8 @@ impl Provider {
             "jina" => "jina-embeddings-v4",
             "mistral" => "mistral-embed-2312",
             "ollama" => "nomic-embed-text",
+            "openrouter" => "google/gemini-embedding-001",
+            "bedrock" => "amazon.titan-embed-text-v2:0",
             _ => "",
         }
         .to_string()
@@ -88,6 +90,7 @@ impl Provider {
             "voyageai" => 1024,
             "jina" => 2048,
             "mistral" => 1024,
+            "bedrock" => 1024,
             "ollama" => 0,
             "openai-compatible" => 0,
             _ => 1536,
@@ -217,6 +220,8 @@ impl Provider {
             "openai" | "azure" => "gpt-image-2.5-flare",
             "gemini" => "gemini-3.1-flash-image",
             "xai" => "grok-imagine-image-2.0",
+            "openrouter" => "google/gemini-3.1-flash-image",
+            "bedrock" => "amazon.nova-canvas-v1:0",
             _ => "",
         }
         .to_string()
@@ -250,6 +255,35 @@ impl Provider {
                     options.insert("resolution".into(), resolution.into());
                 }
             }
+            "openrouter" => {
+                if let Some(size) = size.filter(|s| !s.is_empty()) {
+                    options.insert("aspect_ratio".into(), size.into());
+                }
+                let resolution = match quality {
+                    Some("low") => Some("1K"),
+                    Some("medium") => Some("2K"),
+                    Some("high") => Some("4K"),
+                    _ => None,
+                };
+                if let Some(resolution) = resolution {
+                    options.insert("resolution".into(), resolution.into());
+                }
+            }
+            "bedrock" => {
+                let quality = match quality {
+                    Some("high" | "premium") => "premium",
+                    None | Some("low" | "medium" | "standard") => "standard",
+                    Some(other) => other,
+                };
+                let size = match size {
+                    Some("2:3") => "768x1152",
+                    Some("3:2") => "1152x768",
+                    None | Some("1:1") => "1024x1024",
+                    Some(other) => other,
+                };
+                options.insert("quality".into(), quality.into());
+                options.insert("size".into(), size.into());
+            }
             _ => {
                 let size = size.map(|size| match size {
                     "1:1" => "1024x1024",
@@ -278,6 +312,11 @@ impl Provider {
         }
         if let Some(model) = self.config.get("models").and_then(|m| m.pointer(&format!("/text/{kind}"))).and_then(Value::as_str) {
             return model.to_string();
+        }
+        // Open Responses servers have no known models: the cheapest and smartest fall back to the
+        // configured default, which is required (the gateway rejects an empty model).
+        if self.driver() == "open-responses" && kind != "default" {
+            return self.text_model("default");
         }
         default_text_model(self.driver(), kind).to_string()
     }
@@ -323,6 +362,15 @@ fn default_text_model(driver: &str, kind: &str) -> &'static str {
         ("azure", "cheapest") => "gpt-6-luna",
         ("azure", "smartest") => "gpt-6.2-astra",
         ("azure", _) => "gpt-6.2-sol",
+        ("openrouter", "cheapest") => "anthropic/claude-haiku-5.5",
+        ("openrouter", "smartest") => "anthropic/claude-fable-5.2",
+        ("openrouter", _) => "anthropic/claude-sonnet-5.5",
+        ("bedrock", "cheapest") => "global.anthropic.claude-haiku-5-5",
+        ("bedrock", "smartest") => "global.anthropic.claude-opus-5-5",
+        ("bedrock", _) => "global.anthropic.claude-sonnet-5-5",
+        ("laravel-cloud", "cheapest") => "anthropic/claude-haiku-4-5",
+        ("laravel-cloud", "smartest") => "anthropic/claude-opus-5-5",
+        ("laravel-cloud", _) => "anthropic/claude-sonnet-5",
         _ => "",
     }
 }

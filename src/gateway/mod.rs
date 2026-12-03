@@ -15,12 +15,16 @@ pub mod mistral;
 pub mod ollama;
 pub mod openai;
 pub mod openai_compatible;
+pub mod openrouter;
+pub mod open_responses;
 pub mod options;
 mod structured;
 pub mod approvals;
 pub mod text_loop;
 pub mod xai;
 pub mod azure;
+pub mod bedrock;
+pub mod laravel_cloud;
 
 pub use structured::decode_structured_output;
 
