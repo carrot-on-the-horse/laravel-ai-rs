@@ -35,9 +35,17 @@ pub struct RemoteContent {
 }
 
 /// PHP's `UntrustedUrl::resolveUsing()`: resolve hostnames with the given callback, or the
-/// system resolver when `None`. It applies to the whole process.
+/// system resolver when `None`.
+///
+/// Inside a running application the override applies to that application only, so parallel
+/// tests don't see each other's resolvers. Outside one, such as while an application is being
+/// configured, it sets the process-wide default that applications without an override use.
 pub fn resolve_using(resolver: Option<Resolver>) {
-    *RESOLVER.write().unwrap_or_else(|e| e.into_inner()) = resolver;
+    if laravel::context::Context::current().is_some() {
+        AiManager::current().resolve_using(resolver);
+    } else {
+        *RESOLVER.write().unwrap_or_else(|e| e.into_inner()) = resolver;
+    }
 }
 
 /// PHP's `UntrustedUrl::fetch()->throw()`.
@@ -136,7 +144,11 @@ fn validate(url: &Url, allowed_hosts: &[String]) -> Result<Vec<SocketAddr>, Erro
 }
 
 fn resolve(host: &str) -> Vec<String> {
-    if let Some(resolver) = RESOLVER.read().unwrap_or_else(|e| e.into_inner()).clone() {
+    let resolver = match laravel::context::Context::current().and_then(|_| AiManager::current().resolver()) {
+        Some(overridden) => overridden,
+        None => RESOLVER.read().unwrap_or_else(|e| e.into_inner()).clone(),
+    };
+    if let Some(resolver) = resolver {
         return resolver(host);
     }
     (host, 0).to_socket_addrs().map(|addrs| addrs.map(|a| a.ip().to_string()).collect()).unwrap_or_default()

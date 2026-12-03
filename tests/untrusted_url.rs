@@ -2,7 +2,7 @@
 //!
 //! PHP reads the pinned addresses and the size checks off Guzzle's options; here the pins come
 //! from `untrusted_url::pins()` and the size checks from the faked response's headers and body.
-//! Tests that swap the process-wide resolver hold `RESOLVER` so they don't race each other.
+//! `resolve_using` inside a test overrides the resolver for that test's application only.
 
 mod common;
 
@@ -14,9 +14,6 @@ use laravel_ai_rs::Error;
 use laravel_ai_rs::config::AiConfig;
 use laravel_ai_rs::files::Image;
 use laravel_ai_rs::files::untrusted_url::{self, resolve_using};
-use tokio::sync::Mutex;
-
-static RESOLVER: Mutex<()> = Mutex::const_new(());
 
 fn public_resolver() {
     resolve_using(Some(Arc::new(|_: &str| vec!["93.184.216.34".to_string()])));
@@ -47,7 +44,6 @@ fn assert_invalid(result: Result<Vec<u8>, Error>, message: &str) {
 
 #[laravel::test(app = app)]
 async fn a_remote_file_pointing_at_a_blocked_address_is_never_fetched(_app: Application) {
-    let _guard = RESOLVER.lock().await;
     public_resolver();
     let cases = [
         ("metadata endpoint", "http://169.254.169.254/latest/meta-data/"),
@@ -75,7 +71,6 @@ async fn a_remote_file_pointing_at_a_blocked_address_is_never_fetched(_app: Appl
 
 #[laravel::test(app = app)]
 async fn a_hostname_resolving_to_a_private_address_is_blocked(_app: Application) {
-    let _guard = RESOLVER.lock().await;
     resolve_using(Some(Arc::new(|_: &str| vec!["93.184.216.34".to_string(), "169.254.169.254".to_string()])));
     let http = client::fake();
 
@@ -88,7 +83,6 @@ async fn a_hostname_resolving_to_a_private_address_is_blocked(_app: Application)
 
 #[laravel::test(app = app)]
 async fn the_connection_is_pinned_to_the_validated_addresses(_app: Application) {
-    let _guard = RESOLVER.lock().await;
     public_resolver();
 
     for (url, pin) in [
@@ -101,7 +95,6 @@ async fn the_connection_is_pinned_to_the_validated_addresses(_app: Application) 
 
 #[laravel::test(app = app)]
 async fn a_public_ip_literal_is_fetched_without_pinning(_app: Application) {
-    let _guard = RESOLVER.lock().await;
     public_resolver();
     let _http = client::fake().with("*", client::response().body("bytes"));
 
@@ -117,7 +110,6 @@ fn minio_app() -> Application {
 
 #[laravel::test(app = minio_app)]
 async fn an_allowed_host_skips_the_private_address_check(_app: Application) {
-    let _guard = RESOLVER.lock().await;
     resolve_using(Some(Arc::new(|_: &str| vec!["172.18.0.2".to_string()])));
     let _http = client::fake().with("minio:9000/*", client::response().body("bytes"));
 
@@ -129,7 +121,6 @@ async fn an_allowed_host_skips_the_private_address_check(_app: Application) {
 
 #[laravel::test(app = app)]
 async fn a_redirect_to_a_blocked_address_is_not_followed(_app: Application) {
-    let _guard = RESOLVER.lock().await;
     public_resolver();
     let http = client::fake()
         .with("example.com/*", client::response().status(302).header("Location", "http://169.254.169.254/latest/meta-data/"));
@@ -140,7 +131,6 @@ async fn a_redirect_to_a_blocked_address_is_not_followed(_app: Application) {
 
 #[laravel::test(app = app)]
 async fn a_redirect_to_a_public_address_is_followed(_app: Application) {
-    let _guard = RESOLVER.lock().await;
     public_resolver();
     let http = client::fake()
         .with("example.com/photo.png", client::response().status(301).header("Location", "/moved/photo.png"))
@@ -152,7 +142,6 @@ async fn a_redirect_to_a_public_address_is_followed(_app: Application) {
 
 #[laravel::test(app = app)]
 async fn too_many_redirects_throws(_app: Application) {
-    let _guard = RESOLVER.lock().await;
     public_resolver();
     let http = client::fake().with("example.com/*", client::response().status(302).header("Location", "https://example.com/again"));
 
@@ -162,7 +151,6 @@ async fn too_many_redirects_throws(_app: Application) {
 
 #[laravel::test(app = small_limit_app)]
 async fn a_body_larger_than_the_size_limit_is_rejected(_app: Application) {
-    let _guard = RESOLVER.lock().await;
     public_resolver();
     let _http = client::fake().with("*", client::response().body("a".repeat(1025)));
 
@@ -171,7 +159,6 @@ async fn a_body_larger_than_the_size_limit_is_rejected(_app: Application) {
 
 #[laravel::test(app = small_limit_app)]
 async fn a_declared_length_larger_than_the_size_limit_is_rejected_before_the_body_is_read(_app: Application) {
-    let _guard = RESOLVER.lock().await;
     public_resolver();
     let _http = client::fake().with("*", client::response().header("Content-Length", "1025").body("bytes"));
 
@@ -180,7 +167,6 @@ async fn a_declared_length_larger_than_the_size_limit_is_rejected_before_the_bod
 
 #[laravel::test(app = app)]
 async fn the_size_limit_defaults_to_100_megabytes(_app: Application) {
-    let _guard = RESOLVER.lock().await;
     public_resolver();
     let _http = client::fake().with("*", client::response().header("Content-Length", &(100 * 1024 * 1024 + 1).to_string()).body("bytes"));
 
@@ -189,7 +175,6 @@ async fn the_size_limit_defaults_to_100_megabytes(_app: Application) {
 
 #[laravel::test(app = small_limit_app)]
 async fn a_body_within_the_size_limit_is_fetched(_app: Application) {
-    let _guard = RESOLVER.lock().await;
     public_resolver();
     let _http = client::fake().with("*", client::response().header("Content-Length", "1024").body("a".repeat(1024)));
 
@@ -198,7 +183,6 @@ async fn a_body_within_the_size_limit_is_fetched(_app: Application) {
 
 #[laravel::test(app = app)]
 async fn a_transport_failure_unrelated_to_the_size_limit_is_rethrown(_app: Application) {
-    let _guard = RESOLVER.lock().await;
     public_resolver();
     let _http = client::fake().with("*", client::failed_connection());
 

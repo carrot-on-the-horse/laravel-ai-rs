@@ -53,6 +53,9 @@ pub struct AiState {
     title_agent: Mutex<Option<crate::conversations::TitleAgentFactory>>,
     on_demand_providers: Mutex<indexmap::IndexMap<String, Map<String, Value>>>,
     extensions: Mutex<HashMap<String, DriverFactory>>,
+    /// The application's `UntrustedUrl::resolveUsing()` override: `Some(None)` is the system
+    /// resolver, `None` defers to the process-wide one.
+    resolver: Mutex<Option<Option<crate::files::untrusted_url::Resolver>>>,
 }
 
 /// A custom driver registered with `AiManager::extend`: builds the gateway for a provider's
@@ -89,6 +92,14 @@ impl AiManager {
 
     pub(crate) fn use_title_agent(&self, factory: Option<crate::conversations::TitleAgentFactory>) {
         *self.state().title_agent.lock().unwrap_or_else(|e| e.into_inner()) = factory;
+    }
+
+    pub(crate) fn resolver(&self) -> Option<Option<crate::files::untrusted_url::Resolver>> {
+        self.state().resolver.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    pub(crate) fn resolve_using(&self, resolver: Option<crate::files::untrusted_url::Resolver>) {
+        *self.state().resolver.lock().unwrap_or_else(|e| e.into_inner()) = Some(resolver);
     }
 
     pub fn config(&self) -> &AiConfig {
