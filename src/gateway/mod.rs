@@ -16,6 +16,7 @@ pub mod options;
 mod structured;
 pub mod text_loop;
 pub mod xai;
+pub mod azure;
 
 pub use structured::decode_structured_output;
 

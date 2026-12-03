@@ -16,6 +16,7 @@ pub(crate) fn text_gateway(driver: &str, _settings: &Map<String, Value>) -> Opti
         "groq" => Some(Arc::new(crate::gateway::groq::GroqGateway::new())),
         "xai" => Some(Arc::new(crate::gateway::xai::XaiGateway::new())),
         "openai-compatible" => Some(Arc::new(crate::gateway::openai_compatible::OpenAiCompatibleGateway::new())),
+        "azure" => Some(Arc::new(crate::gateway::azure::AzureOpenAiGateway::new())),
         _ => None,
     }
 }
@@ -26,6 +27,7 @@ pub(crate) fn embedding_gateway(driver: &str) -> Option<Arc<dyn EmbeddingGateway
         "gemini" => Some(Arc::new(crate::gateway::gemini::GeminiGateway::new())),
         "cohere" => Some(Arc::new(crate::gateway::cohere::CohereGateway)),
         "openai-compatible" => Some(Arc::new(crate::gateway::openai_compatible::OpenAiCompatibleGateway::new())),
+        "azure" => Some(Arc::new(crate::gateway::azure::AzureOpenAiGateway::new())),
         _ => None,
     }
 }
@@ -35,6 +37,7 @@ pub(crate) fn image_gateway(driver: &str) -> Option<Arc<dyn crate::image::ImageG
         "openai" => Some(Arc::new(crate::gateway::openai::OpenAiGateway::new())),
         "gemini" => Some(Arc::new(crate::gateway::gemini::GeminiGateway::new())),
         "xai" => Some(Arc::new(crate::gateway::xai::XaiImageGateway)),
+        "azure" => Some(Arc::new(crate::gateway::azure::AzureOpenAiGateway::new())),
         _ => None,
     }
 }
@@ -68,6 +71,7 @@ pub(crate) fn classification_gateway(driver: &str) -> Option<Arc<dyn crate::clas
 pub(crate) fn file_gateway(driver: &str) -> Option<Arc<dyn crate::files::FileGateway>> {
     match driver {
         "gemini" => Some(Arc::new(crate::gateway::gemini::GeminiGateway::new())),
+        "azure" => Some(Arc::new(crate::gateway::azure::AzureOpenAiGateway::new())),
         _ => None,
     }
 }
@@ -75,6 +79,7 @@ pub(crate) fn file_gateway(driver: &str) -> Option<Arc<dyn crate::files::FileGat
 pub(crate) fn store_gateway(driver: &str) -> Option<Arc<dyn crate::stores::StoreGateway>> {
     match driver {
         "gemini" => Some(Arc::new(crate::gateway::gemini::GeminiGateway::new())),
+        "azure" => Some(Arc::new(crate::gateway::azure::AzureOpenAiGateway::new())),
         _ => None,
     }
 }

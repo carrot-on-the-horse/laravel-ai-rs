@@ -63,6 +63,9 @@ impl Provider {
         if let Some(model) = self.embeddings_setting("default").and_then(Value::as_str) {
             return model.to_string();
         }
+        if let Some(model) = self.config.get("embedding_deployment").and_then(Value::as_str).filter(|_| self.driver() == "azure") {
+            return model.to_string();
+        }
         match self.driver() {
             "openai" | "azure" => "text-embedding-3-small",
             "gemini" => "gemini-embedding-2",
@@ -196,6 +199,9 @@ impl Provider {
         if let Some(model) = self.config.get("models").and_then(|m| m.pointer("/image/default")).and_then(Value::as_str) {
             return model.to_string();
         }
+        if let Some(model) = self.config.get("image_deployment").and_then(Value::as_str).filter(|_| self.driver() == "azure") {
+            return model.to_string();
+        }
         match self.driver() {
             "openai" | "azure" => "gpt-image-2.5-flare",
             "gemini" => "gemini-3.1-flash-image",
@@ -256,6 +262,9 @@ impl Provider {
     }
 
     fn text_model(&self, kind: &str) -> String {
+        if let Some(deployment) = self.config.get("deployment").and_then(Value::as_str).filter(|_| self.driver() == "azure") {
+            return deployment.to_string();
+        }
         if let Some(model) = self.config.get("models").and_then(|m| m.pointer(&format!("/text/{kind}"))).and_then(Value::as_str) {
             return model.to_string();
         }
@@ -292,6 +301,9 @@ fn default_text_model(driver: &str, kind: &str) -> &'static str {
         ("groq", _) => "openai/gpt-oss-120b",
         ("xai", "cheapest") => "grok-4.20-non-reasoning",
         ("xai", _) => "grok-4.7",
+        ("azure", "cheapest") => "gpt-6-luna",
+        ("azure", "smartest") => "gpt-6.2-astra",
+        ("azure", _) => "gpt-6.2-sol",
         _ => "",
     }
 }
