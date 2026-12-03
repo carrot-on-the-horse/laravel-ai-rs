@@ -1,5 +1,4 @@
 //! Ported from tests/Feature/Providers/OpenAi/MessageMappingTest.php.
-//! The AG-UI case is ported with AG-UI support.
 
 use std::sync::Arc;
 
@@ -9,6 +8,7 @@ use laravel::http::UploadedFile;
 use laravel::http::client::{self, Request};
 use laravel::validation::{Valid, Validate};
 use laravel::testing::prelude::*;
+use laravel_ai_rs::agent_user_interaction::AgentUserInteraction;
 use laravel_ai_rs::config::AiConfig;
 use laravel_ai_rs::files::{Document, File, Image};
 use laravel_ai_rs::messages::Message;
@@ -186,6 +186,33 @@ async fn a_tool_call_another_provider_made_replays_without_an_item_id_openai_wou
             .iter()
             .find(|i| i["type"] == "function_call")
             .is_some_and(|c| c.get("id").is_none() && c["call_id"] == "toolu_01ABC")
+    });
+}
+
+#[laravel::test(app = openai::app)]
+async fn replaying_an_ag_ui_tool_result_keeps_the_call_id_on_the_function_call(_app: Application) {
+    let http = client::fake().with("api.openai.com/*", fake_response("Yes, that account is in the list."));
+
+    let chat = AgentUserInteraction::chat(json!({
+        "threadId": "thread-1",
+        "runId": "run-1",
+        "messages": [
+            {"id": "u1", "role": "user", "content": "Which accounts can I see?"},
+            {"id": "fc_1", "role": "assistant", "toolCalls": [
+                {"id": "fc_1", "type": "function", "function": {"name": "list_accounts", "arguments": "{}"}},
+            ]},
+            {"id": "call_1", "role": "tool", "toolCallId": "fc_1", "content": "Carloans365"},
+            {"id": "u2", "role": "user", "content": "Is Carloans365 one of them?"},
+        ],
+    }));
+
+    AssistantAgent.with_messages(chat.history()).unwrap().prompt(&chat).provider("openai").await.unwrap();
+
+    http.assert_sent(|request| {
+        let input = input(request);
+        let function_call = input.iter().find(|item| item["type"] == "function_call");
+        let output = input.iter().find(|item| item["type"] == "function_call_output");
+        function_call.is_some_and(|c| c["call_id"] == "call_1") && output.is_some_and(|o| o["call_id"] == "call_1")
     });
 }
 
