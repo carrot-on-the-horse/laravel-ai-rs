@@ -10,6 +10,7 @@ pub mod approvals;
 pub mod classification;
 pub mod config;
 pub mod conversations;
+pub mod decide;
 mod drivers;
 pub mod audio;
 pub mod embeddings;
