@@ -86,7 +86,7 @@ impl EmbeddingGateway for CohereGateway {
 
 /// PHP's `parseCohereEmbeddings()`: a bare list of vectors, or the float ones of an object
 /// keyed by embedding type.
-fn parse_embeddings(embeddings: Option<&Value>) -> Result<Vec<Vec<f64>>, Error> {
+pub fn parse_embeddings(embeddings: Option<&Value>) -> Result<Vec<Vec<f64>>, Error> {
     match embeddings {
         Some(Value::Object(map)) => match map.get("float") {
             Some(list) => Ok(vectors(list)),
