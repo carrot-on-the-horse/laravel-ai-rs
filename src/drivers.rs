@@ -14,6 +14,7 @@ pub(crate) fn text_gateway(driver: &str, _settings: &Map<String, Value>) -> Opti
         "gemini" => Some(Arc::new(crate::gateway::gemini::GeminiGateway::new())),
         "mistral" => Some(Arc::new(crate::gateway::mistral::MistralGateway::new())),
         "ollama" => Some(Arc::new(crate::gateway::ollama::OllamaGateway::new())),
+        "cohere" => Some(Arc::new(crate::gateway::cohere::CohereGateway)),
         _ => None,
     }
 }

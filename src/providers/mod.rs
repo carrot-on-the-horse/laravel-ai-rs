@@ -287,6 +287,9 @@ fn default_text_model(driver: &str, kind: &str) -> &'static str {
         ("ollama", "cheapest") => "qwen3.5:0.8b",
         ("ollama", "smartest") => "gemma4:cloud",
         ("ollama", _) => "qwen3.5:4b",
+        ("cohere", "cheapest") => "command-r7b-12-2024",
+        ("cohere", "smartest") => "command-a-plus-05-2026",
+        ("cohere", _) => "command-a-03-2025",
         _ => "",
     }
 }
