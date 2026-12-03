@@ -42,6 +42,7 @@ pub mod summarize;
 pub mod support;
 pub mod testing;
 pub mod tool;
+pub mod tools;
 pub mod transcription;
 pub mod tool_choice;
 pub mod transcript;
