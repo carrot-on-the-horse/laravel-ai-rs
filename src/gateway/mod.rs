@@ -15,6 +15,7 @@ pub mod mistral;
 pub mod ollama;
 pub mod openai;
 pub mod openai_compatible;
+pub mod openrouter;
 pub mod options;
 mod structured;
 pub mod approvals;

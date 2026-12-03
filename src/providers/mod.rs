@@ -74,6 +74,7 @@ impl Provider {
             "jina" => "jina-embeddings-v4",
             "mistral" => "mistral-embed-2312",
             "ollama" => "nomic-embed-text",
+            "openrouter" => "google/gemini-embedding-001",
             _ => "",
         }
         .to_string()
@@ -217,6 +218,7 @@ impl Provider {
             "openai" | "azure" => "gpt-image-2.5-flare",
             "gemini" => "gemini-3.1-flash-image",
             "xai" => "grok-imagine-image-2.0",
+            "openrouter" => "google/gemini-3.1-flash-image",
             _ => "",
         }
         .to_string()
@@ -244,6 +246,20 @@ impl Provider {
                 let resolution = match quality {
                     Some("low" | "1K") => Some("1k"),
                     Some("medium" | "2K" | "high" | "4K") => Some("2k"),
+                    _ => None,
+                };
+                if let Some(resolution) = resolution {
+                    options.insert("resolution".into(), resolution.into());
+                }
+            }
+            "openrouter" => {
+                if let Some(size) = size.filter(|s| !s.is_empty()) {
+                    options.insert("aspect_ratio".into(), size.into());
+                }
+                let resolution = match quality {
+                    Some("low") => Some("1K"),
+                    Some("medium") => Some("2K"),
+                    Some("high") => Some("4K"),
                     _ => None,
                 };
                 if let Some(resolution) = resolution {
@@ -323,6 +339,9 @@ fn default_text_model(driver: &str, kind: &str) -> &'static str {
         ("azure", "cheapest") => "gpt-6-luna",
         ("azure", "smartest") => "gpt-6.2-astra",
         ("azure", _) => "gpt-6.2-sol",
+        ("openrouter", "cheapest") => "anthropic/claude-haiku-5.5",
+        ("openrouter", "smartest") => "anthropic/claude-fable-5.2",
+        ("openrouter", _) => "anthropic/claude-sonnet-5.5",
         _ => "",
     }
 }
