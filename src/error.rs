@@ -11,7 +11,7 @@ pub enum Error {
     #[error("{0}")]
     Logic(String),
     /// PHP's `NoSuchToolException`.
-    #[error("Tool [{0}] does not exist.")]
+    #[error("Model tried to call unavailable tool '{0}'.")]
     NoSuchTool(String),
     #[error(transparent)]
     Schema(#[from] crate::json_schema::SchemaError),

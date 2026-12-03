@@ -31,6 +31,12 @@ pub trait Tool: Send + Sync + 'static {
         None
     }
 
+    /// The agent an [`AgentTool`] delegates to, so a streamed run can stream the sub-agent's
+    /// output as it is written.
+    fn sub_agent(&self) -> Option<Arc<dyn crate::Agent>> {
+        None
+    }
+
     /// PHP's `Approvable`: whether calls to this tool may wait for a person's approval. Only
     /// approvable tools are asked [`Tool::needs_approval`].
     fn approvable(&self) -> bool {
@@ -106,6 +112,10 @@ impl Tool for ApprovalOverride {
 
     fn provider_tool(&self) -> Option<crate::provider_tools::ProviderTool<'_>> {
         self.tool.provider_tool()
+    }
+
+    fn sub_agent(&self) -> Option<Arc<dyn crate::Agent>> {
+        self.tool.sub_agent()
     }
 
     fn approvable(&self) -> bool {
@@ -188,6 +198,15 @@ impl std::ops::Index<&str> for ToolRequest {
     }
 }
 
+/// The task a parent passed to an [`AgentTool`].
+pub(crate) fn agent_task(arguments: &Map<String, Value>) -> String {
+    match arguments.get("task") {
+        Some(Value::String(task)) => task.clone(),
+        Some(Value::Null) | None => String::new(),
+        Some(other) => other.to_string(),
+    }
+}
+
 /// PHP's `Laravel\Ai\Tools\AgentTool`: offers an agent to another agent as a tool. The parent
 /// passes a `task`, and the sub-agent's reply text is the tool result.
 pub struct AgentTool {
@@ -242,13 +261,12 @@ impl Tool for AgentTool {
         None
     }
 
+    fn sub_agent(&self) -> Option<Arc<dyn crate::Agent>> {
+        Some(self.agent.clone())
+    }
+
     async fn handle(&self, request: ToolRequest) -> Result<String, ToolError> {
-        let task = match request.get("task") {
-            Some(Value::String(task)) => task.clone(),
-            Some(Value::Null) | None => String::new(),
-            Some(other) => other.to_string(),
-        };
-        crate::promptable::PendingAgentPrompt::new(self.agent.clone(), task)
+        crate::promptable::PendingAgentPrompt::new(self.agent.clone(), agent_task(&request.arguments))
             .await
             .map(|response| response.text.clone())
             .map_err(|error| ToolError::new(error.to_string()))

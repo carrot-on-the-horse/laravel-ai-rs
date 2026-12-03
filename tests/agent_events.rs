@@ -14,7 +14,7 @@ use std::any::TypeId;
 use std::sync::Arc;
 
 use common::agents::{
-    AssistantAgent, DelegatingAgent, MultiStepToolAgent, OrchestratorAgent, RateLimitedToolAgent, RememberingAssistantAgent,
+    AssistantAgent, DelegatingAgent, MiddleManagerAgent, MultiStepToolAgent, OrchestratorAgent, RateLimitedToolAgent, RememberingAssistantAgent,
     RememberingThrowingApprovableAgent, RememberingToolUsingAgent, ResearchAgent, ToolUsingAgent,
 };
 use common::conversation_store::{FakeConversationStore, InMemoryConversationStore};
@@ -37,7 +37,7 @@ use laravel_ai_rs::middleware::{Next, PendingStep, middleware};
 use laravel_ai_rs::responses::data::{FinishReason, ToolCall};
 use laravel_ai_rs::streaming::events::StreamEvent;
 use laravel_ai_rs::{Agent, AgentExt, Error, Promptable, Tool, ToolError, ToolRequest};
-use serde_json::{Map, json};
+use serde_json::{Map, Value, json};
 
 fn app() -> Application {
     common::configure()
@@ -841,4 +841,35 @@ async fn a_streamed_failure_after_the_stream_started_reports_the_run_as_failed(_
     let recorded = recorded().lock().unwrap().clone();
     assert_eq!(recorded.iter().filter(|e| **e == "AgentFailed").count(), 1);
     assert!(!recorded.contains(&"AgentFailedOver"));
+}
+
+#[laravel::test(app = app)]
+async fn a_sub_agent_that_throws_after_streaming_output_ends_its_tool_call_with_a_failed_result(_app: Application) {
+    let events = event::fake();
+    let Value::Object(task) = json!({"task": "Research Laravel"}) else { unreachable!() };
+    OrchestratorAgent::fake([
+        FakeResponse::from(ToolCall::new("call_123", "middle_manager", task.clone())),
+        "The research could not be completed.".into(),
+    ]);
+    MiddleManagerAgent::fake([FakeResponse::from(ToolCall::new("call_456", "research_agent", task)), research_fails()]);
+    ResearchAgent::fake(["Laravel is a PHP framework."]);
+
+    let mut response = OrchestratorAgent.stream("Delegate research about Laravel").await.unwrap();
+    let streamed = response.collect_events().await.unwrap();
+    let results: Vec<_> = streamed
+        .iter()
+        .filter_map(|event| match event {
+            StreamEvent::ToolResult(result) => Some(result),
+            _ => None,
+        })
+        .collect();
+
+    events.assert_dispatched_where::<ToolFailed>(|e| e.tool.sub_agent().is_some() && e.tool.name() == "middle_manager" && e.error == "Research failed.");
+
+    let (first, last) = (results.first().unwrap(), results.last().unwrap());
+    assert!(first.preliminary);
+    assert!(first.successful);
+    assert!(!last.preliminary);
+    assert!(!last.successful);
+    assert_eq!(last.error.as_deref(), Some("The tool call failed: Research failed."));
 }

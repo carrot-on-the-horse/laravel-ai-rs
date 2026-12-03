@@ -114,4 +114,11 @@ pub trait TextGateway: Send + Sync + 'static {
         }
         .boxed()
     }
+
+    /// Whether this gateway's provider runs `tool` itself (PHP's `Supports*` provider
+    /// contracts). The built-in drivers answer through [`crate::providers::Provider`]; a gateway
+    /// registered with `AiManager::extend` answers here.
+    fn supports_provider_tool(&self, _tool: crate::provider_tools::ProviderTool<'_>) -> bool {
+        false
+    }
 }

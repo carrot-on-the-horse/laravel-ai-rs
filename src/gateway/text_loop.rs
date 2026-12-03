@@ -192,6 +192,7 @@ impl TextGenerationLoop {
     /// [`Self::generate`], first resuming a run paused for tool approvals when `resume` is given.
     pub async fn generate_resuming(&self, input: LoopInput, resume: Option<Resume>) -> Result<TextResponse, Error> {
         let LoopInput { provider, model, instructions, messages, tools, schema, options, timeout, context } = input;
+        let tools = tools_supported_by(&provider, tools)?;
         let max_steps = resolve_max_steps(options.as_ref(), &tools);
         let repairs = options.as_ref().and_then(|o| o.agent.as_ref()).is_some_and(|a| a.repair_tool_calls());
         let middleware = middleware_for(options.as_ref());
@@ -309,6 +310,7 @@ impl TextGenerationLoop {
         let gateway = self.gateway.clone();
         try_stream! {
             let LoopInput { provider, model, instructions, messages, tools, schema, options, timeout, context } = input;
+            let tools = tools_supported_by(&provider, tools)?;
             let max_steps = resolve_max_steps(options.as_ref(), &tools);
             let repairs = options.as_ref().and_then(|o| o.agent.as_ref()).is_some_and(|a| a.repair_tool_calls());
             let middleware = middleware_for(options.as_ref());
@@ -474,8 +476,38 @@ impl TextGenerationLoop {
                 state.usage = state.usage.add(&result.usage);
                 final_reason = Some(result.finish_reason);
 
-                let (tool_results, pending_approvals) =
-                    step_tool_results(&result, &prepared.tools, prepared.is_final_step, repairs, context.as_ref()).await?;
+                // Sub-agents stream their output as preliminary results while they run...
+                let (tool_results, pending_approvals) = match early_step_tool_results(&result) {
+                    Some(outcome) => outcome,
+                    None => {
+                        let (resolved, pending) = resolve_tool_calls(&result.tool_calls, &prepared.tools, prepared.is_final_step, repairs)?;
+                        let mut results = Vec::new();
+                        for call in resolved {
+                            let tool = find_tool(&call.name, &prepared.tools).cloned();
+                            let sub_agent = tool
+                                .as_ref()
+                                .filter(|_| !prepared.is_final_step)
+                                .and_then(|tool| tool.sub_agent())
+                                .filter(|agent| agent.schema().is_none());
+                            match (tool, sub_agent) {
+                                (Some(tool), Some(agent)) => {
+                                    let mut run = stream_sub_agent(call.clone(), tool, agent, invocation_id.clone(), context.clone());
+                                    while let Some(item) = run.try_next().await? {
+                                        match item {
+                                            SubAgentItem::Preliminary(event) => yield event,
+                                            SubAgentItem::Settled(tool_result) => results.push(recorded_tool_result(tool_result, context.as_ref())),
+                                        }
+                                    }
+                                }
+                                _ => results.push(recorded_tool_result(
+                                    tool_result_for(call, &prepared.tools, prepared.is_final_step, repairs, context.as_ref()).await?,
+                                    context.as_ref(),
+                                )),
+                            }
+                        }
+                        (results, pending)
+                    }
+                };
                 state.steps.last_mut().expect("step recorded").tool_results = tool_results.clone();
 
                 for tool_result in &tool_results {
@@ -594,11 +626,8 @@ async fn step_tool_results(
     repairs: bool,
     context: Option<&RunContext>,
 ) -> Result<(Vec<ToolResult>, Vec<PendingApproval>), Error> {
-    if !result.pending_approvals.is_empty() {
-        return Ok((Vec::new(), result.pending_approvals.clone()));
-    }
-    if result.finish_reason != FinishReason::ToolCalls || result.tool_calls.is_empty() {
-        return Ok((Vec::new(), Vec::new()));
+    if let Some(outcome) = early_step_tool_results(result) {
+        return Ok(outcome);
     }
     let (resolved, pending) = resolve_tool_calls(&result.tool_calls, tools, is_final_step, repairs)?;
     let mut results = Vec::new();
@@ -606,6 +635,116 @@ async fn step_tool_results(
         results.push(recorded_tool_result(tool_result_for(call, tools, is_final_step, repairs, context).await?, context));
     }
     Ok((results, pending))
+}
+
+/// PHP's `earlyStepToolResults()`: the outcome of a step whose tools need not run, if it is one.
+fn early_step_tool_results(result: &StepResponse) -> Option<(Vec<ToolResult>, Vec<PendingApproval>)> {
+    if !result.pending_approvals.is_empty() {
+        return Some((Vec::new(), result.pending_approvals.clone()));
+    }
+    if result.finish_reason != FinishReason::ToolCalls || result.tool_calls.is_empty() {
+        return Some((Vec::new(), Vec::new()));
+    }
+    None
+}
+
+/// How much more of a sub-agent's output must be written before it is reported again: each
+/// report restates the whole output, so one per delta would grow the stream quadratically.
+const PRELIMINARY_OUTPUT_BYTES: usize = 240;
+
+enum SubAgentItem {
+    /// The output a still running sub-agent has written so far.
+    Preliminary(StreamEvent),
+    /// The result the sub-agent's tool call settled on.
+    Settled(ToolResult),
+}
+
+/// Await `future` as tool call `parent.1` of run `parent.0`, when there is a run.
+async fn within_parent<F: std::future::Future>(parent: &Option<(String, String)>, future: F) -> F::Output {
+    match parent {
+        Some((invocation_id, tool_invocation_id)) => {
+            crate::support::within_parent_invocation(invocation_id.clone(), Some(tool_invocation_id.clone()), future).await
+        }
+        None => future.await,
+    }
+}
+
+/// PHP's `executeAgentToolStreaming()` and `preliminaryToolResults()`: stream a sub-agent,
+/// reporting its output as preliminary results, then settle its tool call. Every resumption of
+/// the sub-agent's run, not only the first, sees this tool call as its parent. Only the
+/// sub-agent itself can fail the call; a listener's error fails the run.
+fn stream_sub_agent(
+    call: ToolCall,
+    tool: Arc<dyn Tool>,
+    agent: Arc<dyn crate::Agent>,
+    invocation_id: String,
+    context: Option<RunContext>,
+) -> BoxStream<'static, Result<SubAgentItem, Error>> {
+    try_stream! {
+        let tool_invocation_id = crate::support::uuid();
+        if let Some(context) = &context {
+            context.invoking_tool(&tool, &call.arguments, &tool_invocation_id).await?;
+        }
+        let parent = context.as_ref().map(|context| (context.invocation_id.clone(), tool_invocation_id.clone()));
+        let started = Instant::now();
+        let prompt = crate::promptable::PendingAgentPrompt::new(agent, crate::tool::agent_task(&call.arguments));
+
+        let mut deltas: Vec<StreamEvent> = Vec::new();
+        let (mut written, mut reported_at) = (0, 0);
+        let outcome: Result<String, Error> = match within_parent(&parent, crate::promptable::PendingAgentStream::from(prompt).start()).await {
+            Err(error) => Err(error),
+            Ok(mut stream) => loop {
+                match within_parent(&parent, stream.next()).await {
+                    None => break Ok(stream.text.clone().unwrap_or_default()),
+                    Some(Err(error)) => break Err(error),
+                    // A sub-agent writing a tool's input has not changed its output...
+                    Some(Ok(StreamEvent::ToolInputStart(_) | StreamEvent::ToolInputDelta(_) | StreamEvent::ToolInputError(_))) => {}
+                    Some(Ok(event)) => {
+                        if let StreamEvent::TextDelta(delta) = &event {
+                            written += delta.delta.len();
+                            deltas.push(event.clone());
+                            if written - reported_at < PRELIMINARY_OUTPUT_BYTES {
+                                continue;
+                            }
+                        }
+                        reported_at = written;
+                        let output = result(&call, Value::String(events::combine_text(&deltas)), false);
+                        yield SubAgentItem::Preliminary(
+                            events::ToolResult {
+                                id: event_id(),
+                                invocation_id: Some(invocation_id.clone()),
+                                successful: output.successful(),
+                                error: output.error().map(str::to_string),
+                                tool_result: output,
+                                denied: false,
+                                preliminary: true,
+                                timestamp: now(),
+                            }
+                            .into(),
+                        );
+                    }
+                }
+            },
+        };
+
+        match outcome {
+            Ok(text) => {
+                let output = Value::String(text);
+                if let Some(context) = &context {
+                    context.tool_invoked(&tool, &call.arguments, &output, &tool_invocation_id, elapsed_ms(started)).await?;
+                }
+                yield SubAgentItem::Settled(result(&call, output, false));
+            }
+            Err(error) => {
+                let message = error.to_string();
+                if let Some(context) = &context {
+                    context.tool_failed(&tool, &call.arguments, &message, &tool_invocation_id, elapsed_ms(started)).await?;
+                }
+                yield SubAgentItem::Settled(failed(&call, format!("The tool call failed: {message}")));
+            }
+        }
+    }
+    .boxed()
 }
 
 /// PHP's `resolveToolCalls()`: the calls to run now, and the approvals the others wait for.
@@ -654,7 +793,26 @@ fn resolve_max_steps(options: Option<&TextGenerationOptions>, tools: &[Arc<dyn T
     max + repairs as u32
 }
 
-use crate::provider_tools::find_tool;
+use crate::provider_tools::{ProviderTool, find_tool};
+
+/// PHP's `ensureSingleToolSearch()` and `toolsSupportedBy()`: at most one tool search wrapper,
+/// then only the provider tools the provider runs, a tool search it cannot run unwrapped into
+/// its deferred tools.
+fn tools_supported_by(provider: &Provider, tools: Vec<Arc<dyn Tool>>) -> Result<Vec<Arc<dyn Tool>>, Error> {
+    if tools.iter().filter(|tool| matches!(tool.provider_tool(), Some(ProviderTool::ToolSearch(_)))).count() > 1 {
+        return Err(Error::Logic("Only a single tool search wrapper may be registered per request.".into()));
+    }
+    let mut supported = Vec::new();
+    for tool in tools {
+        match tool.provider_tool() {
+            None => supported.push(tool.clone()),
+            Some(provider_tool) if provider.supports_provider_tool(provider_tool) => supported.push(tool.clone()),
+            Some(ProviderTool::ToolSearch(search)) => supported.extend(search.tools.iter().cloned()),
+            Some(_) => {}
+        }
+    }
+    Ok(supported)
+}
 
 fn available_tool_names(tools: &[Arc<dyn Tool>]) -> String {
     let names: Vec<String> = tools.iter().filter(|t| t.provider_tool().is_none()).map(|t| t.name()).collect();

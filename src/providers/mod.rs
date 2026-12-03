@@ -170,6 +170,21 @@ impl Provider {
     }
 
     /// Whether the driver manages uploaded files (PHP's `FileProvider`).
+    /// PHP's `SupportsCodeExecution`, `SupportsFileSearch`, `SupportsToolSearch`,
+    /// `SupportsWebFetch` and `SupportsWebSearch`: whether this provider runs `tool` itself.
+    pub fn supports_provider_tool(&self, tool: crate::provider_tools::ProviderTool<'_>) -> bool {
+        let supported: &[&str] = match self.driver() {
+            "anthropic" => &["CodeExecution", "ToolSearch", "WebFetch", "WebSearch"],
+            "azure" | "openai" => &["CodeExecution", "FileSearch", "ToolSearch", "WebSearch"],
+            "gemini" => &["CodeExecution", "FileSearch", "WebFetch", "WebSearch"],
+            "groq" => &["CodeExecution", "WebSearch"],
+            "openrouter" => &["WebFetch", "WebSearch"],
+            "xai" => &["CodeExecution", "FileSearch", "WebSearch"],
+            _ => &[],
+        };
+        supported.contains(&tool.name()) || self.gateway().supports_provider_tool(tool)
+    }
+
     pub fn supports_files(&self) -> bool {
         matches!(self.driver(), "anthropic" | "azure" | "gemini" | "openai" | "openrouter")
     }

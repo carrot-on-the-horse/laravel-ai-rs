@@ -105,7 +105,9 @@ impl From<bool> for Decision {
 }
 
 /// Decisions keyed by tool call id, with `*` for every call not named (PHP's `Decisions`).
-#[derive(Debug, Clone, PartialEq)]
+/// The default is no decisions at all, the empty array PHP's loop accepts: a resume that
+/// decides nothing rejects every pending call.
+#[derive(Debug, Clone, PartialEq, Default)]
 pub struct Decisions {
     decisions: indexmap::IndexMap<String, Decision>,
 }
