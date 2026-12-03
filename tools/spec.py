@@ -34,6 +34,8 @@ def rust_file(rel):
     parts = rel[len("tests/"):-len("Test.php")].split("/")
     if parts[0] == "Feature" and len(parts) > 3 and parts[1] == "Providers":
         return "tests/providers_%s/%s.rs" % (snake(parts[2]), snake(parts[-1]))
+    if parts[0] == "Integration":
+        return "tests/integration/%s.rs" % snake(parts[-1])
     return "tests/%s.rs" % snake(parts[-1])
 
 

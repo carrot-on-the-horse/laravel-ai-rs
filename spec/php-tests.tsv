@@ -898,76 +898,76 @@ feature	tests/Feature/WithoutBroadcastingTest.php	events not listed in the attri
 feature	tests/Feature/WithoutBroadcastingTest.php	it rejects event classes that are not stream events	tests/without_broadcasting.rs	it_rejects_event_classes_that_are_not_stream_events
 feature	tests/Feature/WithoutBroadcastingTest.php	listed events are withheld when the attribute is present	tests/without_broadcasting.rs	listed_events_are_withheld_when_the_attribute_is_present
 feature	tests/Feature/WithoutBroadcastingTest.php	no events are withheld when the attribute is absent	tests/without_broadcasting.rs	no_events_are_withheld_when_the_attribute_is_absent
-integration	tests/Integration/AgentFakeIsolationTest.php	faking one agent doesnt affect another agent	tests/agent_fake_isolation.rs	faking_one_agent_doesnt_affect_another_agent
-integration	tests/Integration/AgentReasoningTest.php	models can replay conversation history with tool calls	tests/agent_reasoning.rs	models_can_replay_conversation_history_with_tool_calls
-integration	tests/Integration/AgentReasoningTest.php	reasoning conversation roundtrips through database storage	tests/agent_reasoning.rs	reasoning_conversation_roundtrips_through_database_storage
-integration	tests/Integration/AgentTest.php	a throwing tool returns its failure to the model	tests/agent.rs	a_throwing_tool_returns_its_failure_to_the_model
-integration	tests/Integration/AgentTest.php	ad hoc agents can be prompted	tests/agent.rs	ad_hoc_agents_can_be_prompted
-integration	tests/Integration/AgentTest.php	ad hoc agents can have structured output	tests/agent.rs	ad_hoc_agents_can_have_structured_output
-integration	tests/Integration/AgentTest.php	ad hoc agents can queue a response	tests/agent.rs	ad_hoc_agents_can_queue_a_response
-integration	tests/Integration/AgentTest.php	ad hoc structured agents can queue a response	tests/agent.rs	ad_hoc_structured_agents_can_queue_a_response
-integration	tests/Integration/AgentTest.php	agent middleware can steer each generation step	tests/agent.rs	agent_middleware_can_steer_each_generation_step
-integration	tests/Integration/AgentTest.php	agents can analyze local image attachments with a detected mime type	tests/agent.rs	agents_can_analyze_local_image_attachments_with_a_detected_mime_type
-integration	tests/Integration/AgentTest.php	agents can analyze text document attachments	tests/agent.rs	agents_can_analyze_text_document_attachments
-integration	tests/Integration/AgentTest.php	agents can get a simple text response	tests/agent.rs	agents_can_get_a_simple_text_response
-integration	tests/Integration/AgentTest.php	agents can have conversation state	tests/agent.rs	agents_can_have_conversation_state
-integration	tests/Integration/AgentTest.php	agents can have structured output	tests/agent.rs	agents_can_have_structured_output
-integration	tests/Integration/AgentTest.php	agents can load a skill from a catalog longer than 1024 characters	tests/agent.rs	agents_can_load_a_skill_from_a_catalog_longer_than_1024_characters
-integration	tests/Integration/AgentTest.php	agents can queue a response	tests/agent.rs	agents_can_queue_a_response
-integration	tests/Integration/AgentTest.php	agents can replay empty tool arguments	tests/agent.rs	agents_can_replay_empty_tool_arguments
-integration	tests/Integration/AgentTest.php	agents can stream a response	tests/agent.rs	agents_can_stream_a_response
-integration	tests/Integration/AgentTest.php	agents can use tools	tests/agent.rs	agents_can_use_tools
-integration	tests/Integration/AgentTest.php	agents stream tool input as it arrives	tests/agent.rs	agents_stream_tool_input_as_it_arrives
-integration	tests/Integration/AgentTest.php	agents surface the reasoning a prompted turn produced	tests/agent.rs	agents_surface_the_reasoning_a_prompted_turn_produced
-integration	tests/Integration/AgentTest.php	agents surface the same reasoning whether prompted or streamed	tests/agent.rs	agents_surface_the_same_reasoning_whether_prompted_or_streamed
-integration	tests/Integration/AgentTest.php	openai replays echoed output blocks on a store=false tool-call continuation	tests/agent.rs	openai_replays_echoed_output_blocks_on_a_store_false_tool_call_continuation
-integration	tests/Integration/AgentTest.php	openai-compatible prompts with a tool call finished with stop	tests/agent.rs	openai_compatible_prompts_with_a_tool_call_finished_with_stop
-integration	tests/Integration/AgentTest.php	openai-compatible streams parallel tool calls sent without an index and finished with stop	tests/agent.rs	openai_compatible_streams_parallel_tool_calls_sent_without_an_index_and_finished_with_stop
-integration	tests/Integration/AiProviderEnumTest.php	agent prompt accepts ai provider enum	tests/ai_provider_enum.rs	agent_prompt_accepts_ai_provider_enum
-integration	tests/Integration/AiProviderEnumTest.php	agent prompt accepts array of ai provider enum values for failover	tests/ai_provider_enum.rs	agent_prompt_accepts_array_of_ai_provider_enum_values_for_failover
-integration	tests/Integration/AiProviderEnumTest.php	agent queue accepts ai provider enum	tests/ai_provider_enum.rs	agent_queue_accepts_ai_provider_enum
-integration	tests/Integration/AiProviderEnumTest.php	agent stream accepts ai provider enum	tests/ai_provider_enum.rs	agent_stream_accepts_ai_provider_enum
-integration	tests/Integration/AiProviderEnumTest.php	audio generate accepts ai provider enum	tests/ai_provider_enum.rs	audio_generate_accepts_ai_provider_enum
-integration	tests/Integration/AiProviderEnumTest.php	embeddings generate accepts ai provider enum	tests/ai_provider_enum.rs	embeddings_generate_accepts_ai_provider_enum
-integration	tests/Integration/AiProviderEnumTest.php	transcription generate accepts ai provider enum	tests/ai_provider_enum.rs	transcription_generate_accepts_ai_provider_enum
-integration	tests/Integration/AudioTest.php	audio can be generated	tests/audio.rs	audio_can_be_generated
-integration	tests/Integration/AudioTest.php	audio can be transcribed after generation	tests/audio.rs	audio_can_be_transcribed_after_generation
-integration	tests/Integration/AudioTest.php	transcription can be diarized	tests/audio.rs	transcription_can_be_diarized
-integration	tests/Integration/AudioTest.php	transcription can be generated from local path	tests/audio.rs	transcription_can_be_generated_from_local_path
-integration	tests/Integration/ClassificationTest.php	boolean criteria may be given as arrays	tests/classification.rs	boolean_criteria_may_be_given_as_arrays
-integration	tests/Integration/ClassificationTest.php	images can be classified alongside the state	tests/classification.rs	images_can_be_classified_alongside_the_state
-integration	tests/Integration/ClassificationTest.php	named images can be referred to by name	tests/classification.rs	named_images_can_be_referred_to_by_name
-integration	tests/Integration/ClassificationTest.php	states can be classified	tests/classification.rs	states_can_be_classified
-integration	tests/Integration/CodeExecutionTest.php	agents answer using the hosted code execution tool	tests/code_execution.rs	agents_answer_using_the_hosted_code_execution_tool
-integration	tests/Integration/CodeExecutionTest.php	agents stream provider tool events while using the hosted code execution tool	tests/code_execution.rs	agents_stream_provider_tool_events_while_using_the_hosted_code_execution_tool
-integration	tests/Integration/EmbeddingsTest.php	embeddings can be generated	tests/embeddings.rs	embeddings_can_be_generated
-integration	tests/Integration/EmbeddingsTest.php	embeddings can be generated with custom dimensions	tests/embeddings.rs	embeddings_can_be_generated_with_custom_dimensions
-integration	tests/Integration/EmbeddingsTest.php	queued embeddings with closure provider options run end-to-end through a real queue driver	tests/embeddings.rs	queued_embeddings_with_closure_provider_options_run_end_to_end_through_a_real_queue_driver
-integration	tests/Integration/FileTest.php	can delete files	tests/file.rs	can_delete_files
-integration	tests/Integration/FileTest.php	can get files	tests/file.rs	can_get_files
-integration	tests/Integration/FileTest.php	can store files	tests/file.rs	can_store_files
-integration	tests/Integration/FileTest.php	can store files from local paths	tests/file.rs	can_store_files_from_local_paths
-integration	tests/Integration/FileTest.php	can store files from remote paths	tests/file.rs	can_store_files_from_remote_paths
-integration	tests/Integration/FileTest.php	can store files from storage paths	tests/file.rs	can_store_files_from_storage_paths
-integration	tests/Integration/FileTest.php	exception is thrown if stored file does not exist	tests/file.rs	exception_is_thrown_if_stored_file_does_not_exist
-integration	tests/Integration/ImageTest.php	images can be generated	tests/image.rs	images_can_be_generated
-integration	tests/Integration/ImageTest.php	images can be generated with square size	tests/image.rs	images_can_be_generated_with_square_size
-integration	tests/Integration/ImageTest.php	openrouter images can be edited from a reference at a landscape size and quality	tests/image.rs	openrouter_images_can_be_edited_from_a_reference_at_a_landscape_size_and_quality
-integration	tests/Integration/McpClientTest.php	every weird MCP tool from the everything server works across providers	tests/mcp_client.rs	every_weird_mcp_tool_from_the_everything_server_works_across_providers
-integration	tests/Integration/MultiAgentTest.php	a parent agent delegates to a sub-agent and the sub-agent runs end-to-end	tests/multi_agent.rs	a_parent_agent_delegates_to_a_sub_agent_and_the_sub_agent_runs_end_to_end
-integration	tests/Integration/RerankingTest.php	collections can be reranked using array fields	tests/reranking.rs	collections_can_be_reranked_using_array_fields
-integration	tests/Integration/RerankingTest.php	collections can be reranked using closure	tests/reranking.rs	collections_can_be_reranked_using_closure
-integration	tests/Integration/RerankingTest.php	collections can be reranked using string field	tests/reranking.rs	collections_can_be_reranked_using_string_field
-integration	tests/Integration/RerankingTest.php	documents can be reranked	tests/reranking.rs	documents_can_be_reranked
-integration	tests/Integration/RerankingTest.php	documents can be reranked with limit	tests/reranking.rs	documents_can_be_reranked_with_limit
-integration	tests/Integration/StoreTest.php	can actually prompt an agent with file search data	tests/store.rs	can_actually_prompt_an_agent_with_file_search_data
-integration	tests/Integration/StoreTest.php	can actually prompt an agent with filtered search data	tests/store.rs	can_actually_prompt_an_agent_with_filtered_search_data
-integration	tests/Integration/StoreTest.php	can add and remove file from store	tests/store.rs	can_add_and_remove_file_from_store
-integration	tests/Integration/StoreTest.php	can create get and delete store	tests/store.rs	can_create_get_and_delete_store
-integration	tests/Integration/StoreTest.php	can create store with expiration	tests/store.rs	can_create_store_with_expiration
-integration	tests/Integration/StoreTest.php	can follow up a stateless file search and function call made in the same step	tests/store.rs	can_follow_up_a_stateless_file_search_and_function_call_made_in_the_same_step
-integration	tests/Integration/ToolApprovalResumeOrderTest.php	a second resume replays a mixed batch so the thinking signed after the first resume still verifies	tests/tool_approval_resume_order.rs	a_second_resume_replays_a_mixed_batch_so_the_thinking_signed_after_the_first_resume_still_verifies
-integration	tests/Integration/ToolSearchTest.php	agents discover and call a deferred tool through hosted tool search	tests/tool_search.rs	agents_discover_and_call_a_deferred_tool_through_hosted_tool_search
+integration	tests/Integration/AgentFakeIsolationTest.php	faking one agent doesnt affect another agent	tests/integration/agent_fake_isolation.rs	faking_one_agent_doesnt_affect_another_agent
+integration	tests/Integration/AgentReasoningTest.php	models can replay conversation history with tool calls	tests/integration/agent_reasoning.rs	models_can_replay_conversation_history_with_tool_calls
+integration	tests/Integration/AgentReasoningTest.php	reasoning conversation roundtrips through database storage	tests/integration/agent_reasoning.rs	reasoning_conversation_roundtrips_through_database_storage
+integration	tests/Integration/AgentTest.php	a throwing tool returns its failure to the model	tests/integration/agent.rs	a_throwing_tool_returns_its_failure_to_the_model
+integration	tests/Integration/AgentTest.php	ad hoc agents can be prompted	tests/integration/agent.rs	ad_hoc_agents_can_be_prompted
+integration	tests/Integration/AgentTest.php	ad hoc agents can have structured output	tests/integration/agent.rs	ad_hoc_agents_can_have_structured_output
+integration	tests/Integration/AgentTest.php	ad hoc agents can queue a response	tests/integration/agent.rs	ad_hoc_agents_can_queue_a_response
+integration	tests/Integration/AgentTest.php	ad hoc structured agents can queue a response	tests/integration/agent.rs	ad_hoc_structured_agents_can_queue_a_response
+integration	tests/Integration/AgentTest.php	agent middleware can steer each generation step	tests/integration/agent.rs	agent_middleware_can_steer_each_generation_step
+integration	tests/Integration/AgentTest.php	agents can analyze local image attachments with a detected mime type	tests/integration/agent.rs	agents_can_analyze_local_image_attachments_with_a_detected_mime_type
+integration	tests/Integration/AgentTest.php	agents can analyze text document attachments	tests/integration/agent.rs	agents_can_analyze_text_document_attachments
+integration	tests/Integration/AgentTest.php	agents can get a simple text response	tests/integration/agent.rs	agents_can_get_a_simple_text_response
+integration	tests/Integration/AgentTest.php	agents can have conversation state	tests/integration/agent.rs	agents_can_have_conversation_state
+integration	tests/Integration/AgentTest.php	agents can have structured output	tests/integration/agent.rs	agents_can_have_structured_output
+integration	tests/Integration/AgentTest.php	agents can load a skill from a catalog longer than 1024 characters	tests/integration/agent.rs	agents_can_load_a_skill_from_a_catalog_longer_than_1024_characters
+integration	tests/Integration/AgentTest.php	agents can queue a response	tests/integration/agent.rs	agents_can_queue_a_response
+integration	tests/Integration/AgentTest.php	agents can replay empty tool arguments	tests/integration/agent.rs	agents_can_replay_empty_tool_arguments
+integration	tests/Integration/AgentTest.php	agents can stream a response	tests/integration/agent.rs	agents_can_stream_a_response
+integration	tests/Integration/AgentTest.php	agents can use tools	tests/integration/agent.rs	agents_can_use_tools
+integration	tests/Integration/AgentTest.php	agents stream tool input as it arrives	tests/integration/agent.rs	agents_stream_tool_input_as_it_arrives
+integration	tests/Integration/AgentTest.php	agents surface the reasoning a prompted turn produced	tests/integration/agent.rs	agents_surface_the_reasoning_a_prompted_turn_produced
+integration	tests/Integration/AgentTest.php	agents surface the same reasoning whether prompted or streamed	tests/integration/agent.rs	agents_surface_the_same_reasoning_whether_prompted_or_streamed
+integration	tests/Integration/AgentTest.php	openai replays echoed output blocks on a store=false tool-call continuation	tests/integration/agent.rs	openai_replays_echoed_output_blocks_on_a_store_false_tool_call_continuation
+integration	tests/Integration/AgentTest.php	openai-compatible prompts with a tool call finished with stop	tests/integration/agent.rs	openai_compatible_prompts_with_a_tool_call_finished_with_stop
+integration	tests/Integration/AgentTest.php	openai-compatible streams parallel tool calls sent without an index and finished with stop	tests/integration/agent.rs	openai_compatible_streams_parallel_tool_calls_sent_without_an_index_and_finished_with_stop
+integration	tests/Integration/AiProviderEnumTest.php	agent prompt accepts ai provider enum	tests/integration/ai_provider_enum.rs	agent_prompt_accepts_ai_provider_enum
+integration	tests/Integration/AiProviderEnumTest.php	agent prompt accepts array of ai provider enum values for failover	tests/integration/ai_provider_enum.rs	agent_prompt_accepts_array_of_ai_provider_enum_values_for_failover
+integration	tests/Integration/AiProviderEnumTest.php	agent queue accepts ai provider enum	tests/integration/ai_provider_enum.rs	agent_queue_accepts_ai_provider_enum
+integration	tests/Integration/AiProviderEnumTest.php	agent stream accepts ai provider enum	tests/integration/ai_provider_enum.rs	agent_stream_accepts_ai_provider_enum
+integration	tests/Integration/AiProviderEnumTest.php	audio generate accepts ai provider enum	tests/integration/ai_provider_enum.rs	audio_generate_accepts_ai_provider_enum
+integration	tests/Integration/AiProviderEnumTest.php	embeddings generate accepts ai provider enum	tests/integration/ai_provider_enum.rs	embeddings_generate_accepts_ai_provider_enum
+integration	tests/Integration/AiProviderEnumTest.php	transcription generate accepts ai provider enum	tests/integration/ai_provider_enum.rs	transcription_generate_accepts_ai_provider_enum
+integration	tests/Integration/AudioTest.php	audio can be generated	tests/integration/audio.rs	audio_can_be_generated
+integration	tests/Integration/AudioTest.php	audio can be transcribed after generation	tests/integration/audio.rs	audio_can_be_transcribed_after_generation
+integration	tests/Integration/AudioTest.php	transcription can be diarized	tests/integration/audio.rs	transcription_can_be_diarized
+integration	tests/Integration/AudioTest.php	transcription can be generated from local path	tests/integration/audio.rs	transcription_can_be_generated_from_local_path
+integration	tests/Integration/ClassificationTest.php	boolean criteria may be given as arrays	tests/integration/classification.rs	boolean_criteria_may_be_given_as_arrays
+integration	tests/Integration/ClassificationTest.php	images can be classified alongside the state	tests/integration/classification.rs	images_can_be_classified_alongside_the_state
+integration	tests/Integration/ClassificationTest.php	named images can be referred to by name	tests/integration/classification.rs	named_images_can_be_referred_to_by_name
+integration	tests/Integration/ClassificationTest.php	states can be classified	tests/integration/classification.rs	states_can_be_classified
+integration	tests/Integration/CodeExecutionTest.php	agents answer using the hosted code execution tool	tests/integration/code_execution.rs	agents_answer_using_the_hosted_code_execution_tool
+integration	tests/Integration/CodeExecutionTest.php	agents stream provider tool events while using the hosted code execution tool	tests/integration/code_execution.rs	agents_stream_provider_tool_events_while_using_the_hosted_code_execution_tool
+integration	tests/Integration/EmbeddingsTest.php	embeddings can be generated	tests/integration/embeddings.rs	embeddings_can_be_generated
+integration	tests/Integration/EmbeddingsTest.php	embeddings can be generated with custom dimensions	tests/integration/embeddings.rs	embeddings_can_be_generated_with_custom_dimensions
+integration	tests/Integration/EmbeddingsTest.php	queued embeddings with closure provider options run end-to-end through a real queue driver	tests/integration/embeddings.rs	queued_embeddings_with_closure_provider_options_run_end_to_end_through_a_real_queue_driver
+integration	tests/Integration/FileTest.php	can delete files	tests/integration/file.rs	can_delete_files
+integration	tests/Integration/FileTest.php	can get files	tests/integration/file.rs	can_get_files
+integration	tests/Integration/FileTest.php	can store files	tests/integration/file.rs	can_store_files
+integration	tests/Integration/FileTest.php	can store files from local paths	tests/integration/file.rs	can_store_files_from_local_paths
+integration	tests/Integration/FileTest.php	can store files from remote paths	tests/integration/file.rs	can_store_files_from_remote_paths
+integration	tests/Integration/FileTest.php	can store files from storage paths	tests/integration/file.rs	can_store_files_from_storage_paths
+integration	tests/Integration/FileTest.php	exception is thrown if stored file does not exist	tests/integration/file.rs	exception_is_thrown_if_stored_file_does_not_exist
+integration	tests/Integration/ImageTest.php	images can be generated	tests/integration/image.rs	images_can_be_generated
+integration	tests/Integration/ImageTest.php	images can be generated with square size	tests/integration/image.rs	images_can_be_generated_with_square_size
+integration	tests/Integration/ImageTest.php	openrouter images can be edited from a reference at a landscape size and quality	tests/integration/image.rs	openrouter_images_can_be_edited_from_a_reference_at_a_landscape_size_and_quality
+integration	tests/Integration/McpClientTest.php	every weird MCP tool from the everything server works across providers	tests/integration/mcp_client.rs	every_weird_mcp_tool_from_the_everything_server_works_across_providers
+integration	tests/Integration/MultiAgentTest.php	a parent agent delegates to a sub-agent and the sub-agent runs end-to-end	tests/integration/multi_agent.rs	a_parent_agent_delegates_to_a_sub_agent_and_the_sub_agent_runs_end_to_end
+integration	tests/Integration/RerankingTest.php	collections can be reranked using array fields	tests/integration/reranking.rs	collections_can_be_reranked_using_array_fields
+integration	tests/Integration/RerankingTest.php	collections can be reranked using closure	tests/integration/reranking.rs	collections_can_be_reranked_using_closure
+integration	tests/Integration/RerankingTest.php	collections can be reranked using string field	tests/integration/reranking.rs	collections_can_be_reranked_using_string_field
+integration	tests/Integration/RerankingTest.php	documents can be reranked	tests/integration/reranking.rs	documents_can_be_reranked
+integration	tests/Integration/RerankingTest.php	documents can be reranked with limit	tests/integration/reranking.rs	documents_can_be_reranked_with_limit
+integration	tests/Integration/StoreTest.php	can actually prompt an agent with file search data	tests/integration/store.rs	can_actually_prompt_an_agent_with_file_search_data
+integration	tests/Integration/StoreTest.php	can actually prompt an agent with filtered search data	tests/integration/store.rs	can_actually_prompt_an_agent_with_filtered_search_data
+integration	tests/Integration/StoreTest.php	can add and remove file from store	tests/integration/store.rs	can_add_and_remove_file_from_store
+integration	tests/Integration/StoreTest.php	can create get and delete store	tests/integration/store.rs	can_create_get_and_delete_store
+integration	tests/Integration/StoreTest.php	can create store with expiration	tests/integration/store.rs	can_create_store_with_expiration
+integration	tests/Integration/StoreTest.php	can follow up a stateless file search and function call made in the same step	tests/integration/store.rs	can_follow_up_a_stateless_file_search_and_function_call_made_in_the_same_step
+integration	tests/Integration/ToolApprovalResumeOrderTest.php	a second resume replays a mixed batch so the thinking signed after the first resume still verifies	tests/integration/tool_approval_resume_order.rs	a_second_resume_replays_a_mixed_batch_so_the_thinking_signed_after_the_first_resume_still_verifies
+integration	tests/Integration/ToolSearchTest.php	agents discover and call a deferred tool through hosted tool search	tests/integration/tool_search.rs	agents_discover_and_call_a_deferred_tool_through_hosted_tool_search
 provider:Anthropic	tests/Feature/Providers/Anthropic/AgentFakeTest.php	anthropic agent can be faked	tests/providers_anthropic/agent_fake.rs	anthropic_agent_can_be_faked
 provider:Anthropic	tests/Feature/Providers/Anthropic/AgentFakeTest.php	anthropic agent fake records prompts	tests/providers_anthropic/agent_fake.rs	anthropic_agent_fake_records_prompts
 provider:Anthropic	tests/Feature/Providers/Anthropic/AgentFakeTest.php	anthropic agent fake with closure	tests/providers_anthropic/agent_fake.rs	anthropic_agent_fake_with_closure
