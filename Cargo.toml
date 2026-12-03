@@ -2,6 +2,10 @@
 name = "laravel-ai-rs"
 version = "0.1.0"
 edition = "2024"
+description = "A test-first Rust port of the Laravel AI SDK for Laravel for Rust"
+license = "MIT"
+readme = "README.md"
+repository = "https://github.com/carrot-on-the-horse/laravel-ai-rs"
 
 [features]
 default = ["database-postgres"]

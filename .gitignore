@@ -1,3 +1,4 @@
 target/
 .sync/
 /.claude/
+__pycache__/

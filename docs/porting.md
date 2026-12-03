@@ -33,15 +33,16 @@ framework's `client::fake()` (JSON, sequences, SSE streams, request assertions) 
    `Ai` facade fakes and assertions. Unit tests + `*FakeTest` feature tests.
 2. **Agent runtime**: prompt → gateway → tool loop, structured output, middleware, events,
    provider options, failover, streaming events.
-3. **Providers**, in the order your app needs them (default: OpenAI, Anthropic, Gemini, then the rest).
+3. **Providers**: all 20 drivers.
 4. **App integration**: conversation memory (DB migrations), queued prompts, broadcasting,
    Vercel/UI-message stream responses, tool approvals.
-5. **Later / optional**: `make:agent` stubs, MCP tools (needs a Rust Laravel MCP), Bedrock (AWS SDK),
-   live integration suite.
+5. **Tools and extras**: filesystem and MCP tools, skills, Bedrock (hand-written SigV4, no AWS SDK),
+   and the live integration suite (opt-in, see [live-tests.md](live-tests.md)).
 
-## Open questions
+All phases are done except the `make:agent` console stubs. Tests that only make sense in PHP
+(subclassing, Eloquent models, serialized closures) are skipped, each with its reason in the `//!`
+header of its Rust test file.
 
-- Which providers and features does your app use? That reorders phases 2 to 4.
-- Where should the repo live (GitHub org/name)? Nothing is pushed until you say.
-- Crate name: `laravel-ai` is taken on crates.io by a community port (rivervo, 0.1.0 published
-  2026-12-02, 3 providers, ~5 tests). Working name here: `laravel-ai-rs`.
+## Crate name
+
+`laravel-ai` is taken on crates.io by another community port, so this crate is `laravel-ai-rs`.
