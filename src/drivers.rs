@@ -104,6 +104,7 @@ pub(crate) fn store_gateway(driver: &str) -> Option<Arc<dyn crate::stores::Store
     match driver {
         "gemini" => Some(Arc::new(crate::gateway::gemini::GeminiGateway::new())),
         "azure" => Some(Arc::new(crate::gateway::azure::AzureOpenAiGateway::new())),
+        "openai" => Some(Arc::new(crate::gateway::openai::OpenAiGateway::new())),
         _ => None,
     }
 }

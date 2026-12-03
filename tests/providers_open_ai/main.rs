@@ -19,7 +19,7 @@ mod raw_response;
 mod reasoning;
 mod streaming;
 mod request_mapping;
-
+mod store_gateway;
 mod tool_call_loop;
 mod tool_mapping;
 mod tool_search;

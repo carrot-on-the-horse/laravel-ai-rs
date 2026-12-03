@@ -4,6 +4,7 @@ mod attachments;
 mod files;
 mod request;
 mod response;
+mod stores;
 mod stream;
 
 /// PHP's OpenAI `MapsTools::mapTools()`.

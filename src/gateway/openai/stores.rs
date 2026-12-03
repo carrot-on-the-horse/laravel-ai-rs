@@ -1,18 +1,34 @@
-//! PHP's `AzureOpenAiStoreGateway`: OpenAI's vector stores on Azure.
+//! PHP's `OpenAiStoreGateway`, and `AzureOpenAiStoreGateway`, which extends it with only a
+//! different client: OpenAI's vector stores, for any gateway that names its client.
 
 use std::sync::Arc;
 use std::time::Duration;
 
-use laravel::http::client::Response;
+use laravel::http::client::{PendingRequest, Response};
 use serde_json::{Map, Value, json};
 
 use crate::files::uploads::resource_id;
-use crate::gateway::http::with_error_handling;
+use crate::gateway::http::{FailoverErrors, with_error_handling};
 use crate::providers::Provider;
 use crate::stores::{Store, StoreDocument, StoreDocumentStatus, StoreFileCounts, StoreGateway};
 use crate::Error;
 
-use super::AzureOpenAiGateway;
+/// A gateway that speaks OpenAI's vector store API through its own client.
+pub(crate) trait VectorStoreClient: FailoverErrors + Clone + Send + Sync + 'static {
+    fn store_client(provider: &Provider) -> PendingRequest;
+}
+
+impl VectorStoreClient for super::OpenAiGateway {
+    fn store_client(provider: &Provider) -> PendingRequest {
+        Self::client(provider, None)
+    }
+}
+
+impl VectorStoreClient for crate::gateway::azure::AzureOpenAiGateway {
+    fn store_client(provider: &Provider) -> PendingRequest {
+        Self::client(provider, None)
+    }
+}
 
 fn json_of(response: &Response) -> Result<Value, Error> {
     if response.bytes().is_empty() {
@@ -36,9 +52,9 @@ fn query_value(value: &str) -> String {
 }
 
 #[async_trait::async_trait]
-impl StoreGateway for AzureOpenAiGateway {
+impl<G: VectorStoreClient> StoreGateway for G {
     async fn get_store(&self, provider: &Arc<Provider>, store_id: &str) -> Result<Store, Error> {
-        let request = Self::client(provider, None).get(format!("vector_stores/{}", resource_id(store_id)?));
+        let request = Self::store_client(provider).get(format!("vector_stores/{}", resource_id(store_id)?));
         let data = json_of(&with_error_handling(self, provider.name(), request).await?)?;
         let count = |key: &str| data.pointer(&format!("/file_counts/{key}")).and_then(Value::as_u64).unwrap_or(0);
         Ok(Store::new(
@@ -70,7 +86,7 @@ impl StoreGateway for AzureOpenAiGateway {
             body.insert("expires_after".into(), json!({"anchor": "last_active_at", "days": (duration.as_secs() / 86_400).max(1)}));
         }
 
-        let request = Self::client(provider, None).post("vector_stores").json(&body);
+        let request = Self::store_client(provider).post("vector_stores").json(&body);
         let data = json_of(&with_error_handling(self, provider.name(), request).await?)?;
         self.get_store(provider, data.get("id").and_then(Value::as_str).unwrap_or_default()).await
     }
@@ -80,7 +96,7 @@ impl StoreGateway for AzureOpenAiGateway {
         if !metadata.is_empty() {
             body["attributes"] = Value::Object(metadata.clone());
         }
-        let request = Self::client(provider, None).post(format!("vector_stores/{}/files", resource_id(store_id)?)).json(&body);
+        let request = Self::store_client(provider).post(format!("vector_stores/{}/files", resource_id(store_id)?)).json(&body);
         let data = json_of(&with_error_handling(self, provider.name(), request).await?)?;
         Ok(data.get("id").and_then(Value::as_str).unwrap_or_default().to_string())
     }
@@ -94,7 +110,7 @@ impl StoreGateway for AzureOpenAiGateway {
             if let Some(after) = &after {
                 url.push_str(&format!("&after={}", query_value(after)));
             }
-            let data = json_of(&with_error_handling(self, provider.name(), Self::client(provider, None).get(url)).await?)?;
+            let data = json_of(&with_error_handling(self, provider.name(), Self::store_client(provider).get(url)).await?)?;
             for file in data.get("data").and_then(Value::as_array).into_iter().flatten() {
                 let id = file.get("id").and_then(Value::as_str).unwrap_or_default();
                 let mut document = StoreDocument::new(id).with_file_id(id);
@@ -111,13 +127,13 @@ impl StoreGateway for AzureOpenAiGateway {
 
     async fn remove_file(&self, provider: &Provider, store_id: &str, document_id: &str) -> Result<bool, Error> {
         let url = format!("vector_stores/{}/files/{}", resource_id(store_id)?, resource_id(document_id)?);
-        let data = json_of(&with_error_handling(self, provider.name(), Self::client(provider, None).delete(url)).await?)?;
+        let data = json_of(&with_error_handling(self, provider.name(), Self::store_client(provider).delete(url)).await?)?;
         Ok(data.get("deleted").and_then(Value::as_bool).unwrap_or(false))
     }
 
     async fn delete_store(&self, provider: &Provider, store_id: &str) -> Result<bool, Error> {
         let url = format!("vector_stores/{}", resource_id(store_id)?);
-        let data = json_of(&with_error_handling(self, provider.name(), Self::client(provider, None).delete(url)).await?)?;
+        let data = json_of(&with_error_handling(self, provider.name(), Self::store_client(provider).delete(url)).await?)?;
         Ok(data.get("deleted").and_then(Value::as_bool).unwrap_or(false))
     }
 }

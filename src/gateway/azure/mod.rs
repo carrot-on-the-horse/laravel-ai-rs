@@ -6,7 +6,6 @@ mod files;
 mod request;
 mod response;
 mod stream;
-mod stores;
 
 use std::sync::Arc;
 
