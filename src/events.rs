@@ -9,12 +9,18 @@ use std::sync::Arc;
 use serde_json::{Map, Value};
 
 use crate::agent::Agent;
+use crate::audio::{AudioPrompt, AudioResponse};
+use crate::classification::{ClassificationPrompt, ClassificationResponse};
+use crate::embeddings::{EmbeddingsPrompt, EmbeddingsResponse};
 use crate::gateway::{StepResponse, TextGenerationOptions};
+use crate::image::{ImagePrompt, ImageResponse};
 use crate::messages::Message;
 use crate::prompt::AgentPrompt;
 use crate::providers::Provider;
+use crate::reranking::{RerankingPrompt, RerankingResponse};
 use crate::responses::data::TextUsage;
 use crate::tool::Tool;
+use crate::transcription::{TranscriptionPrompt, TranscriptionResponse};
 use crate::Error;
 
 /// What an event knows about an error: its message, and whether it was failoverable.
@@ -330,3 +336,108 @@ impl RunContext {
 pub(crate) fn elapsed_ms(started: std::time::Instant) -> f64 {
     started.elapsed().as_secs_f64() * 1000.0
 }
+
+/// Defines an operation's events: one before each attempt, one after it succeeded, and one after
+/// it failed (dispatched for every failed attempt, including those failover recovers from).
+macro_rules! operation_events {
+    ($prompt:ty, $response:ty, $starting:ident, $done:ident, $failed:ident, $what:literal) => {
+        #[doc = concat!("`", stringify!($starting), "`: before a provider is asked for ", $what, ".")]
+        #[derive(Debug, Clone)]
+        pub struct $starting {
+            pub invocation_id: String,
+            pub provider: Arc<Provider>,
+            pub model: String,
+            pub prompt: $prompt,
+        }
+
+        #[doc = concat!("`", stringify!($done), "`: after a provider returned ", $what, ".")]
+        #[derive(Debug, Clone)]
+        pub struct $done {
+            pub invocation_id: String,
+            pub provider: Arc<Provider>,
+            pub model: String,
+            pub prompt: $prompt,
+            pub response: $response,
+        }
+
+        #[doc = concat!("`", stringify!($failed), "`: a provider failed to return ", $what, ", once per failed attempt.")]
+        #[derive(Debug, Clone)]
+        pub struct $failed {
+            pub invocation_id: String,
+            pub provider: Arc<Provider>,
+            pub model: String,
+            pub prompt: $prompt,
+            pub failure: Failure,
+        }
+
+        impl OperationEvents for $prompt {
+            type Response = $response;
+
+            async fn starting(&self, invocation_id: &str) -> Result<(), Error> {
+                dispatch($starting { invocation_id: invocation_id.into(), provider: self.provider.clone(), model: self.model.clone(), prompt: self.clone() }).await
+            }
+
+            async fn done(&self, invocation_id: &str, response: &$response) -> Result<(), Error> {
+                dispatch($done {
+                    invocation_id: invocation_id.into(),
+                    provider: self.provider.clone(),
+                    model: self.model.clone(),
+                    prompt: self.clone(),
+                    response: response.clone(),
+                })
+                .await
+            }
+
+            async fn failed(&self, invocation_id: &str, error: &Error) -> Result<(), Error> {
+                dispatch($failed {
+                    invocation_id: invocation_id.into(),
+                    provider: self.provider.clone(),
+                    model: self.model.clone(),
+                    prompt: self.clone(),
+                    failure: error.into(),
+                })
+                .await
+            }
+        }
+    };
+}
+
+/// The events an operation's prompt reports an attempt with.
+pub(crate) trait OperationEvents: Sized {
+    type Response;
+
+    fn starting(&self, invocation_id: &str) -> impl std::future::Future<Output = Result<(), Error>> + Send;
+
+    fn done(&self, invocation_id: &str, response: &Self::Response) -> impl std::future::Future<Output = Result<(), Error>> + Send;
+
+    fn failed(&self, invocation_id: &str, error: &Error) -> impl std::future::Future<Output = Result<(), Error>> + Send;
+}
+
+/// PHP's `dispatchingFailure()` around one attempt: report it starting, then that it succeeded
+/// or failed. A failing success listener's error is returned as is, never reported as the
+/// operation failing.
+pub(crate) async fn reporting<P, F>(prompt: &P, attempt: F) -> Result<P::Response, Error>
+where
+    P: OperationEvents,
+    F: std::future::Future<Output = Result<P::Response, Error>>,
+{
+    let invocation_id = crate::support::uuid();
+    prompt.starting(&invocation_id).await?;
+    match attempt.await {
+        Ok(response) => {
+            prompt.done(&invocation_id, &response).await?;
+            Ok(response)
+        }
+        Err(error) => {
+            prompt.failed(&invocation_id, &error).await?;
+            Err(error)
+        }
+    }
+}
+
+operation_events!(EmbeddingsPrompt, EmbeddingsResponse, GeneratingEmbeddings, EmbeddingsGenerated, EmbeddingsFailed, "embeddings");
+operation_events!(ImagePrompt, ImageResponse, GeneratingImage, ImageGenerated, ImageFailed, "an image");
+operation_events!(AudioPrompt, AudioResponse, GeneratingAudio, AudioGenerated, AudioFailed, "audio");
+operation_events!(TranscriptionPrompt, TranscriptionResponse, GeneratingTranscription, TranscriptionGenerated, TranscriptionFailed, "a transcription");
+operation_events!(RerankingPrompt, RerankingResponse, Reranking, Reranked, RerankingFailed, "a reranking");
+operation_events!(ClassificationPrompt, ClassificationResponse, Classifying, Classified, ClassificationFailed, "a classification");

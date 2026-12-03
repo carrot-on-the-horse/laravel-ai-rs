@@ -1,6 +1,8 @@
 //! Ported from tests/Feature/TranscriptionProviderOptionsTest.php.
 //!
-//! Not ported: the queued transcription cases, which come with the queue port.
+//! Skipped: "closure provider options survive queue serialization round-trip". A Rust closure
+//! can't be serialized, so a queued generation keeps only flat provider options; closure
+//! options are dropped when the job is queued.
 
 mod common;
 
@@ -77,4 +79,18 @@ async fn closure_resolver_returning_null_is_treated_as_no_options(_app: Applicat
     audio().with_provider_options_using(|_| None).provider("openai").model("gpt-4o-transcribe").generate().await.unwrap();
 
     assert!(http.sent().iter().all(|request| request.data().get("prompt").is_none()));
+}
+
+#[laravel::test(app = app)]
+async fn closure_provider_options_are_not_recorded_on_the_queued_prompt_fake(_app: Application) {
+    Transcription::fake(());
+
+    Transcription::from_path("/path/to/audio.mp3")
+        .with_provider_options_using(|_| Some(json!({"prompt": "hint"})))
+        .provider("openai")
+        .queue()
+        .await
+        .unwrap();
+
+    Transcription::assert_queued(|prompt| prompt.provider_options.is_empty());
 }

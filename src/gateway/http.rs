@@ -9,7 +9,7 @@ use crate::Error;
 
 /// A client for a provider API: its base URL, its auth headers, then the configured
 /// headers (which win, matching names case-insensitively), and a timeout in seconds.
-pub(crate) fn create_client(
+pub fn create_client(
     base_url: &str,
     headers: &[(&str, String)],
     configured_headers: Option<&Map<String, Value>>,

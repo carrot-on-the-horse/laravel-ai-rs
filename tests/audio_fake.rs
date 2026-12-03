@@ -1,13 +1,21 @@
 //! Ported from tests/Feature/AudioFakeTest.php.
 //!
-//! Not ported: the queued audio cases, which come with the queue port; storing audio publicly,
-//! since the Rust storage disks have no per-file visibility; and the `Str::toAudio()` macro.
+//! Skipped: "storing audio publicly passes public visibility to the disk", since the Rust
+//! storage disks have no per-file visibility; and "audio can be generated from stringable macro"
+//! and "stringable audio macro passes through options", since Rust has no `Str::toAudio()`
+//! macro.
+//!
+//! PHP's `Queue::fake()` is `laravel::queue::fake()`, and a queued generation is dispatched when
+//! the value `queue()` returns is awaited.
 
 mod common;
 
 use laravel::config::filesystems::{Filesystems, LocalDisk};
 use laravel::testing::prelude::*;
-use laravel_ai_rs::audio::{Audio, AudioResponse, FakeAudioResponse};
+use std::sync::{Arc, Mutex};
+
+use laravel_ai_rs::agent::ProviderSelection;
+use laravel_ai_rs::audio::{Audio, AudioResponse, FakeAudioResponse, GenerateAudio};
 use laravel_ai_rs::responses::data::{Meta, Usage};
 use laravel_ai_rs::{Error, Lab};
 
@@ -175,4 +183,84 @@ async fn generate_accepts_ai_provider_enum(_app: Application) {
     Audio::of("Enum audio").provider(Lab::OpenAI).generate().await.unwrap();
 
     Audio::assert_generated(|prompt| prompt.text == "Enum audio");
+}
+
+#[laravel::test(app = common::create)]
+async fn queued_audio_can_be_faked(_app: Application) {
+    Audio::fake(());
+
+    Audio::of("First text").queue().await.unwrap();
+
+    Audio::assert_queued(|prompt| prompt.text == "First text");
+    Audio::assert_not_queued(|prompt| prompt.contains("Second text"));
+
+    Audio::assert_queued(|prompt| prompt.text == "First text");
+
+    Audio::assert_not_queued(|prompt| prompt.text == "Second text");
+}
+
+#[laravel::test(app = common::create)]
+async fn queued_audio_can_be_faked_and_then_callback_is_executed(_app: Application) {
+    Audio::fake(vec![FakeAudioResponse::from(base64("audio"))]);
+    let received: Arc<Mutex<Option<AudioResponse>>> = Arc::default();
+    let slot = received.clone();
+
+    Audio::of("First text").queue().then(move |response| *slot.lock().unwrap() = Some(response.clone())).await.unwrap();
+
+    Audio::assert_queued(|prompt| prompt.text == "First text");
+
+    let response = received.lock().unwrap().take().expect("then() callback was never invoked");
+    assert_eq!(response.audio, base64("audio"));
+}
+
+#[laravel::test(app = common::create)]
+async fn queued_audio_can_be_faked_and_then_callback_is_not_executed_if_queue_is_faked(_app: Application) {
+    Audio::fake(vec![FakeAudioResponse::from(base64("audio"))]);
+    let queue = laravel::queue::fake();
+    let received: Arc<Mutex<Option<AudioResponse>>> = Arc::default();
+    let slot = received.clone();
+
+    Audio::of("First text").queue().then(move |response| *slot.lock().unwrap() = Some(response.clone())).await.unwrap();
+
+    Audio::assert_queued(|prompt| prompt.text == "First text");
+
+    assert!(received.lock().unwrap().is_none());
+
+    queue.assert_pushed::<GenerateAudio>();
+}
+
+#[laravel::test(app = common::create)]
+async fn can_assert_no_audio_was_queued(_app: Application) {
+    Audio::fake(());
+
+    Audio::assert_nothing_queued();
+}
+
+#[laravel::test(app = common::create)]
+async fn queued_audio_accepts_ai_provider_enum(_app: Application) {
+    Audio::fake(());
+
+    Audio::of("Queued enum audio").provider(Lab::ElevenLabs).queue().await.unwrap();
+
+    Audio::assert_queued(|prompt| prompt.text == "Queued enum audio" && prompt.provider == Some(ProviderSelection::from(Lab::ElevenLabs)));
+}
+
+#[laravel::test(app = common::create)]
+async fn queued_audio_voice_and_instructions_are_recorded(_app: Application) {
+    Audio::fake(());
+
+    Audio::of("Hello world").male().instructions("Speak quickly").queue().await.unwrap();
+
+    Audio::assert_queued(|prompt| {
+        prompt.text == "Hello world" && prompt.voice == "default-male" && prompt.instructions.as_deref() == Some("Speak quickly")
+    });
+}
+
+#[laravel::test(app = common::create)]
+async fn queued_audio_timeout_is_recorded(_app: Application) {
+    Audio::fake(());
+
+    Audio::of("Hello world").timeout(90).queue().await.unwrap();
+
+    Audio::assert_queued(|prompt| prompt.timeout == 90 && prompt.contains("Hello world"));
 }

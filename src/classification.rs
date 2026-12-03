@@ -17,7 +17,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
 
 use indexmap::IndexMap;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
 use crate::agent::ProviderSelection;
@@ -94,7 +94,7 @@ impl Question {
 }
 
 /// PHP's `BooleanAnswer`.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct BooleanAnswer {
     pub probability: f64,
 }
@@ -111,7 +111,7 @@ impl BooleanAnswer {
 }
 
 /// PHP's `ChoiceAnswer`.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ChoiceAnswer {
     pub choice: String,
     pub probabilities: IndexMap<String, f64>,
@@ -129,7 +129,7 @@ impl ChoiceAnswer {
 }
 
 /// PHP's `ScoreAnswer`: the score, each level's probability, and each level's description.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ScoreAnswer {
     pub score: f64,
     pub probabilities: BTreeMap<i64, f64>,
@@ -169,6 +169,24 @@ pub enum Answer {
     Score(ScoreAnswer),
 }
 
+impl<'de> Deserialize<'de> for Answer {
+    /// Reads back what `Serialize` writes: a boolean answer has `probability`, a choice answer
+    /// has `choice`, and a score answer has neither. Written by hand because serde's untagged
+    /// enums can't read floats when serde_json's `arbitrary_precision` feature is on.
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        use serde::de::Error as _;
+        let value = Value::deserialize(deserializer)?;
+        let answer = if value.get("probability").is_some() {
+            serde_json::from_value(value).map(Answer::Boolean)
+        } else if value.get("choice").is_some() {
+            serde_json::from_value(value).map(Answer::Choice)
+        } else {
+            serde_json::from_value(value).map(Answer::Score)
+        };
+        answer.map_err(D::Error::custom)
+    }
+}
+
 impl Answer {
     pub fn as_boolean(&self) -> Option<&BooleanAnswer> {
         if let Answer::Boolean(answer) = self { Some(answer) } else { None }
@@ -202,7 +220,7 @@ impl From<ScoreAnswer> for Answer {
 }
 
 /// PHP's `ClassificationResponse`: an answer for each question, keyed like the questions.
-#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct ClassificationResponse {
     pub answers: IndexMap<String, Answer>,
     pub usage: TextUsage,
@@ -494,13 +512,17 @@ impl std::future::IntoFuture for PendingClassification {
 
 /// PHP's `Classifies::classify()`.
 async fn provider_classification(manager: &AiManager, prompt: ClassificationPrompt) -> Result<ClassificationResponse, Error> {
-    let provider = prompt.provider.clone();
-    if !prompt.attachments.is_empty() && !provider.supports_classification_attachments() {
-        return Err(Error::Logic(format!("Provider [{}] does not support classification attachments.", provider.name())));
+    if !prompt.attachments.is_empty() && !prompt.provider.supports_classification_attachments() {
+        return Err(Error::Logic(format!("Provider [{}] does not support classification attachments.", prompt.provider.name())));
     }
+    crate::events::reporting(&prompt, attempt_classification(manager, &prompt)).await
+}
+
+async fn attempt_classification(manager: &AiManager, prompt: &ClassificationPrompt) -> Result<ClassificationResponse, Error> {
+    let provider = prompt.provider.clone();
     if let Some(fake) = manager.classification_fake() {
         manager.record_classification(prompt.clone());
-        return fake.classify(&prompt);
+        return fake.classify(prompt);
     }
     let gateway = crate::drivers::classification_gateway(provider.driver())
         .ok_or_else(|| Error::Logic(format!("Provider [{}] does not support classification.", provider.name())))?;

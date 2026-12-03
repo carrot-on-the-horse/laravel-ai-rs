@@ -20,6 +20,7 @@ use crate::providers::Provider;
 use crate::responses::RawResponse;
 use crate::responses::data::{Meta, Usage};
 use crate::Error;
+use crate::queued_generation::{QueuedGenerationResponse, generation_job};
 
 /// One input to embed: a string, or an image, audio, document or video file.
 #[derive(Debug, Clone, PartialEq)]
@@ -63,7 +64,7 @@ impl From<File> for EmbeddingInput {
 }
 
 /// PHP's `EmbeddingsResponse`.
-#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct EmbeddingsResponse {
     pub embeddings: Vec<Vec<f64>>,
     pub usage: Usage,
@@ -199,6 +200,27 @@ impl Embeddings {
         assert!(Self::recorded().is_empty(), "Unexpected embeddings generations were recorded.");
     }
 
+    /// The prompts a faked `queue()` recorded.
+    #[track_caller]
+    pub fn queued() -> Vec<QueuedEmbeddingsPrompt> {
+        AiManager::current().embeddings_fake().map(|fake| fake.queued()).unwrap_or_default()
+    }
+
+    #[track_caller]
+    pub fn assert_queued(callback: impl Fn(&QueuedEmbeddingsPrompt) -> bool) {
+        assert!(Self::queued().iter().any(callback), "An expected queued embeddings generation was not recorded.");
+    }
+
+    #[track_caller]
+    pub fn assert_not_queued(callback: impl Fn(&QueuedEmbeddingsPrompt) -> bool) {
+        assert!(!Self::queued().iter().any(callback), "An unexpected queued embeddings generation was recorded.");
+    }
+
+    #[track_caller]
+    pub fn assert_nothing_queued() {
+        assert!(Self::queued().is_empty(), "Unexpected queued embeddings generations were recorded.");
+    }
+
     /// A random unit vector of the given dimensions.
     pub fn fake_embedding(dimensions: usize) -> Vec<f64> {
         let values: Vec<f64> = (0..dimensions).map(|_| random_unit() * 2.0 - 1.0).collect();
@@ -324,6 +346,25 @@ impl PendingEmbeddingsGeneration {
     pub fn with_headers_using(mut self, resolve: impl Fn(&Provider) -> Option<Value> + Send + Sync + 'static) -> Self {
         self.headers = ForProvider::Resolved(Arc::new(resolve));
         self
+    }
+
+    /// PHP's `queue()`: generate the embeddings on the queue. Await the result to dispatch it.
+    pub fn queue(self) -> QueuedGenerationResponse<GenerateEmbeddings> {
+        if let Some(message) = &self.invalid {
+            return QueuedGenerationResponse::new(Err(Error::invalid(message.clone())));
+        }
+        QueuedGenerationResponse::new(Ok(GenerateEmbeddings::new(QueuedEmbeddingsRequest {
+            inputs: self.inputs.iter().map(EmbeddingInput::to_queued).collect(),
+            dimensions: self.dimensions,
+            cache_seconds: self.cache_seconds,
+            should_cache: self.should_cache,
+            cache_individually: self.cache_individually,
+            timeout: self.timeout,
+            provider: self.provider.clone(),
+            model: self.model.clone(),
+            provider_options: self.provider_options.queueable(),
+            headers: self.headers.queueable(),
+        })))
     }
 
     /// Generate the embeddings, failing over through the selected providers.
@@ -561,14 +602,20 @@ pub(crate) async fn provider_embeddings(
         timeout,
         provider_options,
     };
-    if let Some(fake) = manager.embeddings_fake() {
-        manager.record_embeddings(prompt.clone());
-        return fake.generate(&prompt);
+    let fake = manager.embeddings_fake();
+    match &fake {
+        Some(_) => manager.record_embeddings(prompt.clone()),
+        None => provider.validate_embedding_inputs(&prompt.inputs, model)?,
     }
-    provider.validate_embedding_inputs(&prompt.inputs, model)?;
-    let gateway = crate::drivers::embedding_gateway(provider.driver())
-        .ok_or_else(|| Error::invalid(format!("Provider [{}] does not support embeddings.", provider.driver())))?;
-    gateway.generate_embeddings(provider, model, &prompt.inputs, dimensions, timeout, &prompt.provider_options).await
+    crate::events::reporting(&prompt, async {
+        if let Some(fake) = &fake {
+            return fake.generate(&prompt);
+        }
+        let gateway = crate::drivers::embedding_gateway(provider.driver())
+            .ok_or_else(|| Error::invalid(format!("Provider [{}] does not support embeddings.", provider.driver())))?;
+        gateway.generate_embeddings(provider, model, &prompt.inputs, dimensions, timeout, &prompt.provider_options).await
+    })
+    .await
 }
 
 /// One fake response: vectors for each input, or a whole response.
@@ -625,14 +672,24 @@ impl<R: Into<FakeEmbeddingResponse>> From<Vec<R>> for FakeEmbeddingResponses {
 
 /// PHP's `FakeEmbeddingGateway`.
 pub struct FakeEmbeddingGateway {
+    queued: std::sync::Mutex<Vec<QueuedEmbeddingsPrompt>>,
     responses: FakeEmbeddingResponses,
     index: AtomicUsize,
     prevent_stray: Mutex<bool>,
 }
 
 impl FakeEmbeddingGateway {
+    /// The prompts `queue()` recorded while this fake was active.
+    pub fn queued(&self) -> Vec<QueuedEmbeddingsPrompt> {
+        self.queued.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    pub(crate) fn record_queued(&self, prompt: QueuedEmbeddingsPrompt) {
+        self.queued.lock().unwrap_or_else(|e| e.into_inner()).push(prompt);
+    }
+
     pub fn new(responses: FakeEmbeddingResponses) -> Self {
-        Self { responses, index: AtomicUsize::new(0), prevent_stray: Mutex::new(false) }
+        Self { responses, index: AtomicUsize::new(0), prevent_stray: Mutex::new(false), queued: Mutex::default() }
     }
 
     /// Fail any generation without a fake response instead of making one up.
@@ -665,3 +722,105 @@ impl FakeEmbeddingGateway {
         Ok(EmbeddingsResponse::new(vectors, Usage::default(), Meta::new(prompt.provider.name(), prompt.model.clone())))
     }
 }
+
+impl EmbeddingInput {
+    fn to_queued(&self) -> Value {
+        match self {
+            EmbeddingInput::Text(text) => Value::String(text.clone()),
+            EmbeddingInput::File(file) => file.to_value(),
+        }
+    }
+
+    fn from_queued(value: &Value) -> Result<Self, Error> {
+        match value {
+            Value::String(text) => Ok(EmbeddingInput::Text(text.clone())),
+            other => File::from_value(other)?
+                .map(EmbeddingInput::File)
+                .ok_or_else(|| Error::invalid("A queued embeddings input could not be restored.")),
+        }
+    }
+}
+
+/// PHP's `QueuedEmbeddingsPrompt`: what a faked `queue()` records.
+#[derive(Debug, Clone)]
+pub struct QueuedEmbeddingsPrompt {
+    pub inputs: Vec<EmbeddingInput>,
+    pub dimensions: Option<u32>,
+    pub provider: Option<ProviderSelection>,
+    pub model: Option<String>,
+    pub timeout: u64,
+    pub provider_options: Map<String, Value>,
+}
+
+impl QueuedEmbeddingsPrompt {
+    /// Whether any text input contains the given string.
+    pub fn contains(&self, needle: &str) -> bool {
+        self.inputs.iter().filter_map(EmbeddingInput::as_text).any(|text| text.contains(needle))
+    }
+
+    /// Whether any text input is exactly the given string.
+    pub fn has_input(&self, input: &str) -> bool {
+        self.inputs.iter().filter_map(EmbeddingInput::as_text).any(|text| text == input)
+    }
+
+    pub fn count(&self) -> usize {
+        self.inputs.len()
+    }
+}
+
+/// What a [`GenerateEmbeddings`] job stores.
+#[doc(hidden)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct QueuedEmbeddingsRequest {
+    inputs: Vec<Value>,
+    dimensions: Option<u32>,
+    cache_seconds: Option<u64>,
+    should_cache: Option<bool>,
+    cache_individually: Option<bool>,
+    timeout: u64,
+    provider: Option<ProviderSelection>,
+    model: Option<String>,
+    provider_options: Map<String, Value>,
+    headers: Map<String, Value>,
+}
+
+impl QueuedEmbeddingsRequest {
+    fn inputs(&self) -> Result<Vec<EmbeddingInput>, Error> {
+        self.inputs.iter().map(EmbeddingInput::from_queued).collect()
+    }
+
+    async fn generate(self) -> Result<EmbeddingsResponse, Error> {
+        let mut pending = PendingEmbeddingsGeneration::new(self.inputs()?);
+        pending.dimensions = self.dimensions;
+        pending.cache_seconds = self.cache_seconds;
+        pending.should_cache = self.should_cache;
+        pending.cache_individually = self.cache_individually;
+        pending.timeout = self.timeout;
+        pending.provider = self.provider;
+        pending.model = self.model;
+        pending.provider_options = ForProvider::Fixed(self.provider_options);
+        pending.headers = ForProvider::Fixed(self.headers);
+        pending.generate().await
+    }
+
+    fn record_if_faked(&self) {
+        if let Some(fake) = AiManager::current().embeddings_fake() {
+            fake.record_queued(QueuedEmbeddingsPrompt {
+                inputs: self.inputs().unwrap_or_default(),
+                dimensions: self.dimensions,
+                provider: self.provider.clone(),
+                model: self.model.clone(),
+                timeout: self.timeout,
+                provider_options: self.provider_options.clone(),
+            });
+        }
+    }
+}
+
+generation_job!(
+    /// The job `queue()` dispatches: generates the embeddings (PHP's `GenerateEmbeddings`).
+    GenerateEmbeddings,
+    QueuedEmbeddingsRequest,
+    EmbeddingsResponse,
+    "laravel_ai.generate_embeddings"
+);

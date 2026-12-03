@@ -1,6 +1,8 @@
 //! Ported from tests/Feature/EmbeddingsProviderOptionsTest.php.
 //!
-//! Not ported: the queued embeddings cases, which come with the queue port.
+//! Skipped: "closure provider options survive queue serialization round-trip". A Rust closure
+//! can't be serialized, so a queued generation keeps only flat provider options; closure
+//! options are dropped when the job is queued.
 
 mod common;
 
@@ -104,4 +106,19 @@ async fn closure_resolver_returning_null_is_treated_as_no_options(_app: Applicat
     Embeddings::of(["Hello"]).with_provider_options_using(|_| None).provider("cohere").model("embed-v4.0").generate().await.unwrap();
 
     assert_eq!(input_types(&http), [json!("search_document")]);
+}
+
+#[laravel::test(app = app)]
+async fn closure_provider_options_are_not_recorded_on_the_queued_prompt_fake(_app: Application) {
+    Embeddings::fake(());
+
+    Embeddings::of(["Hello"])
+        .with_provider_options_using(|_| Some(json!({"input_type": "search_query"})))
+        .provider("cohere")
+        .model("embed-v4.0")
+        .queue()
+        .await
+        .unwrap();
+
+    Embeddings::assert_queued(|prompt| prompt.provider_options.is_empty());
 }

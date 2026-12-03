@@ -1,6 +1,8 @@
 //! Ported from tests/Feature/AudioProviderOptionsTest.php.
 //!
-//! Not ported: the queued audio cases, which come with the queue port.
+//! Skipped: "closure provider options survive queue serialization round-trip". A Rust closure
+//! can't be serialized, so a queued generation keeps only flat provider options; closure
+//! options are dropped when the job is queued.
 
 mod common;
 
@@ -73,4 +75,13 @@ async fn falsy_provider_options_are_not_dropped_from_the_audio_request(_app: App
         .unwrap();
 
     assert!(bodies(&http).iter().any(|body| body.get("stream") == Some(&json!(false))));
+}
+
+#[laravel::test(app = app)]
+async fn flat_provider_options_are_recorded_on_the_queued_audio_prompt_fake(_app: Application) {
+    Audio::fake(());
+
+    Audio::of("Hello world").with_provider_options(json!({"speed": 0.8})).provider("openai").queue().await.unwrap();
+
+    Audio::assert_queued(|prompt| Value::Object(prompt.provider_options.clone()) == json!({"speed": 0.8}));
 }

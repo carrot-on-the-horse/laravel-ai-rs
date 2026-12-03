@@ -1,16 +1,22 @@
 //! Ported from tests/Feature/EmbeddingsFakeTest.php.
 //!
-//! Not ported: inputs that are not a list or not a string or file (the Rust types rule them
-//! out), and the queued embeddings cases, which come with the queue port.
+//! Skipped: "embeddings reject associative input array", "embeddings reject non-string inputs"
+//! and "cached embeddings reject unsupported input types with an invalid argument exception".
+//! Inputs are a list of `EmbeddingInput`, a string or a file, so the Rust types rule out the
+//! inputs these tests pass.
+//!
+//! PHP's `Queue::fake()` is `laravel::queue::fake()`, and a queued generation is dispatched when
+//! the value `queue()` returns is awaited.
 
 mod common;
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use laravel::http::client;
 use laravel::testing::prelude::*;
-use laravel_ai_rs::embeddings::{EmbeddingInput, EmbeddingsPrompt, FakeEmbeddingResponses};
+use laravel_ai_rs::agent::ProviderSelection;
+use laravel_ai_rs::embeddings::{EmbeddingInput, EmbeddingsPrompt, EmbeddingsResponse, FakeEmbeddingResponses, GenerateEmbeddings};
 use laravel_ai_rs::files::{Audio, Document, Image, Video};
 use laravel_ai_rs::{Embeddings, Error, Lab};
 
@@ -280,4 +286,100 @@ async fn generate_accepts_ai_provider_enum(_app: Application) {
     Embeddings::of(["Enum test"]).provider(Lab::OpenAI).generate().await.unwrap();
 
     Embeddings::assert_generated(|prompt| prompt.has_input("Enum test"));
+}
+
+#[laravel::test(app = common::create)]
+async fn fake_queued_embeddings_prompt_carries_provider_options(_app: Application) {
+    Embeddings::fake(());
+
+    Embeddings::of(["Hello"]).with_provider_options(serde_json::json!({"input_type": "search_query"})).queue().await.unwrap();
+
+    Embeddings::assert_queued(|prompt| serde_json::Value::Object(prompt.provider_options.clone()) == serde_json::json!({"input_type": "search_query"}));
+}
+
+#[laravel::test(app = common::create)]
+async fn queued_embeddings_can_be_faked(_app: Application) {
+    Embeddings::fake(());
+
+    Embeddings::of(["Hello world"]).queue().await.unwrap();
+
+    Embeddings::assert_queued(|prompt| prompt.contains("Hello"));
+    Embeddings::assert_not_queued(|prompt| prompt.contains("Goodbye"));
+
+    Embeddings::assert_queued(|prompt| prompt.has_input("Hello world"));
+
+    Embeddings::assert_not_queued(|prompt| prompt.has_input("Goodbye"));
+}
+
+#[laravel::test(app = common::create)]
+async fn queued_contains_ignores_non_text_inputs(_app: Application) {
+    Embeddings::fake(());
+
+    Embeddings::of([Video::from_base64(base64("video-bytes"), Some("video/mp4"))]).queue().await.unwrap();
+
+    Embeddings::assert_queued(|prompt| !prompt.contains("Hello"));
+}
+
+#[laravel::test(app = common::create)]
+async fn queued_embeddings_can_be_faked_and_then_callback_is_executed(_app: Application) {
+    Embeddings::fake(vec![vec![vec![0.1; 3], vec![0.2; 3]]]);
+    let received: Arc<Mutex<Option<EmbeddingsResponse>>> = Arc::default();
+    let slot = received.clone();
+
+    Embeddings::of(["Hello world"]).queue().then(move |response| *slot.lock().unwrap() = Some(response.clone())).await.unwrap();
+
+    Embeddings::assert_queued(|prompt| prompt.contains("Hello"));
+
+    let response = received.lock().unwrap().take().expect("then() callback was never invoked");
+    assert_eq!(response.embeddings, vec![vec![0.1; 3], vec![0.2; 3]]);
+}
+
+#[laravel::test(app = common::create)]
+async fn queued_embeddings_can_be_faked_and_then_callback_is_not_executed_if_queue_is_faked(_app: Application) {
+    Embeddings::fake(vec![vec![vec![0.1; 3], vec![0.2; 3]]]);
+    let queue = laravel::queue::fake();
+    let received: Arc<Mutex<Option<EmbeddingsResponse>>> = Arc::default();
+    let slot = received.clone();
+
+    Embeddings::of(["Hello world"]).queue().then(move |response| *slot.lock().unwrap() = Some(response.clone())).await.unwrap();
+
+    Embeddings::assert_queued(|prompt| prompt.contains("Hello"));
+
+    assert!(received.lock().unwrap().is_none());
+
+    queue.assert_pushed::<GenerateEmbeddings>();
+}
+
+#[laravel::test(app = common::create)]
+async fn can_assert_no_embeddings_were_queued(_app: Application) {
+    Embeddings::fake(());
+
+    Embeddings::assert_nothing_queued();
+}
+
+#[laravel::test(app = common::create)]
+async fn queued_embeddings_dimensions_are_recorded(_app: Application) {
+    Embeddings::fake(());
+
+    Embeddings::of(["Hello world"]).dimensions(256).queue().await.unwrap();
+
+    Embeddings::assert_queued(|prompt| prompt.dimensions == Some(256) && prompt.count() == 1);
+}
+
+#[laravel::test(app = common::create)]
+async fn queued_embeddings_timeout_is_recorded(_app: Application) {
+    Embeddings::fake(());
+
+    Embeddings::of(["Hello world"]).timeout(90).queue().await.unwrap();
+
+    Embeddings::assert_queued(|prompt| prompt.timeout == 90 && prompt.count() == 1);
+}
+
+#[laravel::test(app = common::create)]
+async fn queued_embeddings_accept_ai_provider_enum(_app: Application) {
+    Embeddings::fake(());
+
+    Embeddings::of(["Queued enum"]).provider(Lab::Gemini).queue().await.unwrap();
+
+    Embeddings::assert_queued(|prompt| prompt.contains("Queued enum") && prompt.provider == Some(ProviderSelection::from(Lab::Gemini)));
 }
