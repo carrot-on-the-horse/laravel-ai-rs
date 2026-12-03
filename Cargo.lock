@@ -1446,6 +1446,7 @@ dependencies = [
  "indexmap",
  "infer",
  "laravel-rust",
+ "md-5",
  "mime_guess",
  "rand",
  "serde",

@@ -132,7 +132,22 @@ impl Provider {
         .to_string()
     }
 
+    /// Whether the driver manages uploaded files (PHP's `FileProvider`).
+    pub fn supports_files(&self) -> bool {
+        matches!(self.driver(), "anthropic" | "azure" | "gemini" | "openai" | "openrouter")
+    }
+
+    /// Whether the driver manages vector stores (PHP's `StoreProvider`).
+    pub fn supports_stores(&self) -> bool {
+        matches!(self.driver(), "azure" | "gemini" | "openai")
+    }
+
     /// Whether the driver answers classification questions (PHP's `ClassificationProvider`).
+    /// PHP's `storeGateway()`: the vector store gateway, or the fake when stores are faked.
+    pub fn store_gateway(&self) -> Result<Arc<dyn crate::stores::StoreGateway>, Error> {
+        crate::stores::gateway(&crate::manager::AiManager::current(), self)
+    }
+
     pub fn supports_classification(&self) -> bool {
         matches!(self.driver(), "typesafe" | "openai" | "openai-compatible" | "openrouter" | "gemini")
     }

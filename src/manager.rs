@@ -8,6 +8,8 @@ use std::sync::{Arc, Mutex};
 use crate::config::AiConfig;
 use crate::audio::{AudioPrompt, FakeAudioGateway};
 use crate::classification::{ClassificationPrompt, FakeClassificationGateway};
+use crate::files::uploads::{FakeFileGateway, RecordedUpload};
+use crate::stores::{FakeStoreGateway, StoreCreation, StoreFileAddition};
 use crate::image::{FakeImageGateway, ImagePrompt};
 use crate::transcription::{FakeTranscriptionGateway, TranscriptionPrompt};
 use crate::embeddings::{EmbeddingsPrompt, FakeEmbeddingGateway};
@@ -33,6 +35,15 @@ pub struct AiState {
     recorded_transcriptions: Mutex<Vec<TranscriptionPrompt>>,
     classification_fake: Mutex<Option<Arc<FakeClassificationGateway>>>,
     recorded_classifications: Mutex<Vec<ClassificationPrompt>>,
+    files_fake: Mutex<Option<Arc<FakeFileGateway>>>,
+    recorded_uploads: Mutex<Vec<RecordedUpload>>,
+    recorded_deletions: Mutex<Vec<String>>,
+    stores_fake: Mutex<Option<Arc<FakeStoreGateway>>>,
+    recorded_store_creations: Mutex<Vec<StoreCreation>>,
+    recorded_store_deletions: Mutex<Vec<String>>,
+    recorded_store_additions: Mutex<Vec<StoreFileAddition>>,
+    recorded_store_removals: Mutex<Vec<(String, String)>>,
+    sleep_fake: Mutex<Option<Vec<std::time::Duration>>>,
 }
 
 #[derive(Clone)]
@@ -187,5 +198,93 @@ impl AiManager {
 
     pub fn recorded_classifications(&self) -> Vec<ClassificationPrompt> {
         self.state().recorded_classifications.lock().unwrap().clone()
+    }
+
+    pub fn fake_files(&self, gateway: FakeFileGateway) -> Arc<FakeFileGateway> {
+        let gateway = Arc::new(gateway);
+        *self.state().files_fake.lock().unwrap() = Some(gateway.clone());
+        gateway
+    }
+
+    pub fn files_fake(&self) -> Option<Arc<FakeFileGateway>> {
+        self.state().files_fake.lock().unwrap().clone()
+    }
+
+    pub fn record_upload(&self, upload: RecordedUpload) {
+        self.state().recorded_uploads.lock().unwrap().push(upload);
+    }
+
+    pub fn recorded_uploads(&self) -> Vec<RecordedUpload> {
+        self.state().recorded_uploads.lock().unwrap().clone()
+    }
+
+    pub fn record_deletion(&self, file_id: String) {
+        self.state().recorded_deletions.lock().unwrap().push(file_id);
+    }
+
+    pub fn recorded_deletions(&self) -> Vec<String> {
+        self.state().recorded_deletions.lock().unwrap().clone()
+    }
+
+    pub fn fake_stores(&self, gateway: FakeStoreGateway) -> Arc<FakeStoreGateway> {
+        let gateway = Arc::new(gateway);
+        *self.state().stores_fake.lock().unwrap() = Some(gateway.clone());
+        gateway
+    }
+
+    pub fn stores_fake(&self) -> Option<Arc<FakeStoreGateway>> {
+        self.state().stores_fake.lock().unwrap().clone()
+    }
+
+    pub fn record_store_creation(&self, creation: StoreCreation) {
+        self.state().recorded_store_creations.lock().unwrap().push(creation);
+    }
+
+    pub fn recorded_store_creations(&self) -> Vec<StoreCreation> {
+        self.state().recorded_store_creations.lock().unwrap().clone()
+    }
+
+    pub fn record_store_deletion(&self, store_id: String) {
+        self.state().recorded_store_deletions.lock().unwrap().push(store_id);
+    }
+
+    pub fn recorded_store_deletions(&self) -> Vec<String> {
+        self.state().recorded_store_deletions.lock().unwrap().clone()
+    }
+
+    pub fn record_store_addition(&self, addition: StoreFileAddition) {
+        self.state().recorded_store_additions.lock().unwrap().push(addition);
+    }
+
+    pub fn recorded_store_additions(&self) -> Vec<StoreFileAddition> {
+        self.state().recorded_store_additions.lock().unwrap().clone()
+    }
+
+    pub fn record_store_removal(&self, store_id: String, document_id: String) {
+        self.state().recorded_store_removals.lock().unwrap().push((store_id, document_id));
+    }
+
+    pub fn recorded_store_removals(&self) -> Vec<(String, String)> {
+        self.state().recorded_store_removals.lock().unwrap().clone()
+    }
+
+    /// Replaces real sleeping with recording, like PHP's `Sleep::fake()`.
+    pub fn fake_sleep(&self) {
+        *self.state().sleep_fake.lock().unwrap() = Some(Vec::new());
+    }
+
+    /// Records the duration and returns true when sleeping is faked.
+    pub(crate) fn record_sleep(&self, duration: std::time::Duration) -> bool {
+        match self.state().sleep_fake.lock().unwrap().as_mut() {
+            Some(sleeps) => {
+                sleeps.push(duration);
+                true
+            }
+            None => false,
+        }
+    }
+
+    pub fn recorded_sleeps(&self) -> Vec<std::time::Duration> {
+        self.state().sleep_fake.lock().unwrap().clone().unwrap_or_default()
     }
 }

@@ -5,6 +5,8 @@
 
 mod attachments;
 pub(crate) mod classification;
+mod files;
+mod stores;
 mod request;
 mod response;
 mod stream;

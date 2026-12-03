@@ -55,3 +55,17 @@ pub(crate) fn classification_gateway(driver: &str) -> Option<Arc<dyn crate::clas
         _ => None,
     }
 }
+
+pub(crate) fn file_gateway(driver: &str) -> Option<Arc<dyn crate::files::FileGateway>> {
+    match driver {
+        "gemini" => Some(Arc::new(crate::gateway::gemini::GeminiGateway::new())),
+        _ => None,
+    }
+}
+
+pub(crate) fn store_gateway(driver: &str) -> Option<Arc<dyn crate::stores::StoreGateway>> {
+    match driver {
+        "gemini" => Some(Arc::new(crate::gateway::gemini::GeminiGateway::new())),
+        _ => None,
+    }
+}

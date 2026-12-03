@@ -16,6 +16,8 @@ use serde_json::{Map, Value, json};
 use crate::Error;
 
 pub mod untrusted_url;
+pub mod uploads;
+pub use uploads::{FakeFileGateway, FakeFileResponse, FakeFileResponses, FileGateway, FileResponse, Files, RecordedUpload, StoredFileResponse};
 pub use crate::provider_options::ProviderScoped;
 use crate::provider_options::object;
 

@@ -25,3 +25,33 @@ pub fn fake_data(schema: &Value) -> Value {
         _ => json!("fake"),
     }
 }
+
+/// PHP's `Sleep` fake, scoped to the SDK's own waits (such as polling a Gemini import).
+pub struct Sleep;
+
+impl Sleep {
+    /// Record waits instead of sleeping.
+    pub fn fake() {
+        crate::manager::AiManager::current().fake_sleep();
+    }
+
+    /// The waits recorded since faking.
+    pub fn recorded() -> Vec<std::time::Duration> {
+        crate::manager::AiManager::current().recorded_sleeps()
+    }
+
+    #[track_caller]
+    pub fn assert_sequence(expected: &[std::time::Duration]) {
+        assert_eq!(Self::recorded(), expected, "The recorded sleeps do not match the expected sequence.");
+    }
+
+    #[track_caller]
+    pub fn assert_slept_times(times: usize) {
+        assert_eq!(Self::recorded().len(), times, "Expected to sleep {times} times.");
+    }
+
+    #[track_caller]
+    pub fn assert_never_slept() {
+        Self::assert_slept_times(0);
+    }
+}

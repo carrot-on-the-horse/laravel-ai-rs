@@ -100,3 +100,10 @@ pub(crate) fn replace_recursive(base: &mut Value, replacement: Value) {
         (base, replacement) => *base = replacement,
     }
 }
+
+/// PHP's `Sleep::for()`: waits, or only records the wait once `testing::Sleep::fake()` ran.
+pub(crate) async fn sleep(duration: std::time::Duration) {
+    if !crate::manager::AiManager::current().record_sleep(duration) {
+        laravel::task::sleep(duration).await;
+    }
+}
