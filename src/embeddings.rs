@@ -602,14 +602,20 @@ pub(crate) async fn provider_embeddings(
         timeout,
         provider_options,
     };
-    if let Some(fake) = manager.embeddings_fake() {
-        manager.record_embeddings(prompt.clone());
-        return fake.generate(&prompt);
+    let fake = manager.embeddings_fake();
+    match &fake {
+        Some(_) => manager.record_embeddings(prompt.clone()),
+        None => provider.validate_embedding_inputs(&prompt.inputs, model)?,
     }
-    provider.validate_embedding_inputs(&prompt.inputs, model)?;
-    let gateway = crate::drivers::embedding_gateway(provider.driver())
-        .ok_or_else(|| Error::invalid(format!("Provider [{}] does not support embeddings.", provider.driver())))?;
-    gateway.generate_embeddings(provider, model, &prompt.inputs, dimensions, timeout, &prompt.provider_options).await
+    crate::events::reporting(&prompt, async {
+        if let Some(fake) = &fake {
+            return fake.generate(&prompt);
+        }
+        let gateway = crate::drivers::embedding_gateway(provider.driver())
+            .ok_or_else(|| Error::invalid(format!("Provider [{}] does not support embeddings.", provider.driver())))?;
+        gateway.generate_embeddings(provider, model, &prompt.inputs, dimensions, timeout, &prompt.provider_options).await
+    })
+    .await
 }
 
 /// One fake response: vectors for each input, or a whole response.

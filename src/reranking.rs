@@ -316,10 +316,15 @@ impl PendingReranking {
 }
 
 /// PHP's `Provider::rerank()`.
+/// Reported with its operation events.
 async fn provider_rerank(manager: &AiManager, prompt: RerankingPrompt) -> Result<RerankingResponse, Error> {
+    crate::events::reporting(&prompt, attempt_rerank(manager, &prompt)).await
+}
+
+async fn attempt_rerank(manager: &AiManager, prompt: &RerankingPrompt) -> Result<RerankingResponse, Error> {
     if let Some(fake) = manager.reranking_fake() {
         manager.record_reranking(prompt.clone());
-        return fake.rerank(&prompt);
+        return fake.rerank(prompt);
     }
     let provider = prompt.provider.clone();
     let gateway = crate::drivers::reranking_gateway(provider.driver())

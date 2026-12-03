@@ -396,10 +396,15 @@ impl std::future::IntoFuture for PendingImageGeneration {
 }
 
 /// PHP's `GeneratesImages::image()`.
+/// Reported with its operation events.
 async fn provider_image(manager: &AiManager, prompt: ImagePrompt) -> Result<ImageResponse, Error> {
+    crate::events::reporting(&prompt, attempt_image(manager, &prompt)).await
+}
+
+async fn attempt_image(manager: &AiManager, prompt: &ImagePrompt) -> Result<ImageResponse, Error> {
     if let Some(fake) = manager.images_fake() {
         manager.record_image(prompt.clone());
-        return fake.generate(&prompt);
+        return fake.generate(prompt);
     }
     let provider = prompt.provider.clone();
     let gateway = crate::drivers::image_gateway(provider.driver())

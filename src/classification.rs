@@ -512,13 +512,17 @@ impl std::future::IntoFuture for PendingClassification {
 
 /// PHP's `Classifies::classify()`.
 async fn provider_classification(manager: &AiManager, prompt: ClassificationPrompt) -> Result<ClassificationResponse, Error> {
-    let provider = prompt.provider.clone();
-    if !prompt.attachments.is_empty() && !provider.supports_classification_attachments() {
-        return Err(Error::Logic(format!("Provider [{}] does not support classification attachments.", provider.name())));
+    if !prompt.attachments.is_empty() && !prompt.provider.supports_classification_attachments() {
+        return Err(Error::Logic(format!("Provider [{}] does not support classification attachments.", prompt.provider.name())));
     }
+    crate::events::reporting(&prompt, attempt_classification(manager, &prompt)).await
+}
+
+async fn attempt_classification(manager: &AiManager, prompt: &ClassificationPrompt) -> Result<ClassificationResponse, Error> {
+    let provider = prompt.provider.clone();
     if let Some(fake) = manager.classification_fake() {
         manager.record_classification(prompt.clone());
-        return fake.classify(&prompt);
+        return fake.classify(prompt);
     }
     let gateway = crate::drivers::classification_gateway(provider.driver())
         .ok_or_else(|| Error::Logic(format!("Provider [{}] does not support classification.", provider.name())))?;

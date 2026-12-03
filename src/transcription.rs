@@ -380,10 +380,15 @@ impl std::future::IntoFuture for PendingTranscriptionGeneration {
 }
 
 /// PHP's `GeneratesTranscriptions::transcribe()`.
+/// Reported with its operation events.
 async fn provider_transcription(manager: &AiManager, prompt: TranscriptionPrompt) -> Result<TranscriptionResponse, Error> {
+    crate::events::reporting(&prompt, attempt_transcription(manager, &prompt)).await
+}
+
+async fn attempt_transcription(manager: &AiManager, prompt: &TranscriptionPrompt) -> Result<TranscriptionResponse, Error> {
     if let Some(fake) = manager.transcriptions_fake() {
         manager.record_transcription(prompt.clone());
-        return fake.generate(&prompt);
+        return fake.generate(prompt);
     }
     let provider = prompt.provider.clone();
     let gateway = crate::drivers::transcription_gateway(provider.driver())

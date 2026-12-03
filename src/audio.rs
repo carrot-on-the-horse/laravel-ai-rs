@@ -328,10 +328,15 @@ impl std::future::IntoFuture for PendingAudioGeneration {
 }
 
 /// PHP's `GeneratesAudio::audio()`.
+/// Reported with its operation events.
 async fn provider_audio(manager: &AiManager, prompt: AudioPrompt) -> Result<AudioResponse, Error> {
+    crate::events::reporting(&prompt, attempt_audio(manager, &prompt)).await
+}
+
+async fn attempt_audio(manager: &AiManager, prompt: &AudioPrompt) -> Result<AudioResponse, Error> {
     if let Some(fake) = manager.audio_fake() {
         manager.record_audio(prompt.clone());
-        return fake.generate(&prompt);
+        return fake.generate(prompt);
     }
     let provider = prompt.provider.clone();
     let gateway = crate::drivers::audio_gateway(provider.driver())
