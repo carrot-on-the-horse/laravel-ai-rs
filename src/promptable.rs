@@ -284,6 +284,8 @@ impl PendingAgentStream {
         let remembering = Remembering::begin(&pending.agent).await?;
         let conversation_id = remembering.as_ref().and_then(Remembering::conversation_id);
         let streamed_invocation_id = invocation_id.clone();
+        let stored_turn = crate::streaming::response::StoredTurn::default();
+        let reported_turn = stored_turn.clone();
         // Mismatched decisions fail before the stream begins...
         let validated = match &prompts[0].approval_decisions {
             Some(decisions) => {
@@ -351,6 +353,12 @@ impl PendingAgentStream {
                     }
                     if let Some(remembering) = &remembering {
                         remembering.finish(&prompt, &mut streamed.response).await?;
+                        reported_turn.set(crate::streaming::response::StoredIds {
+                            conversation_id: streamed.response.conversation_id.clone(),
+                            participant: streamed.response.conversation_participant.clone(),
+                            user_message_id: streamed.response.user_message_id.clone(),
+                            assistant_message_id: streamed.response.assistant_message_id.clone(),
+                        });
                     }
                     dispatch_approval_events(&prompt, &streamed.response, &resolved).await?;
                     dispatch(AgentStreamed { invocation_id: prompt.invocation_id.clone(), prompt, text }).await?;
@@ -359,7 +367,7 @@ impl PendingAgentStream {
             }
         };
 
-        let mut response = StreamableAgentResponse::new(invocation_id, events.boxed(), meta);
+        let mut response = StreamableAgentResponse::new(invocation_id, events.boxed(), meta).with_stored_turn(stored_turn);
         response.conversation_id = conversation_id;
         Ok(response)
     }

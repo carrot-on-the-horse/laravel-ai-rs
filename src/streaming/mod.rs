@@ -2,7 +2,7 @@
 //! `stream()` returns.
 
 pub mod events;
-mod response;
+pub(crate) mod response;
 pub(crate) mod sse;
 
 pub use events::StreamEvent;

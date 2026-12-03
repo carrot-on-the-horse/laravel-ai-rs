@@ -82,6 +82,9 @@ pub struct StreamableAgentResponse {
     pub invocation_id: String,
     /// The conversation the stream is remembered in, for remembering agents.
     pub conversation_id: Option<String>,
+    /// The rows a remembered stream wrote, once it has been read to its end.
+    pub user_message_id: Option<String>,
+    pub assistant_message_id: Option<String>,
     pub events: Vec<StreamEvent>,
     pub text: Option<String>,
     pub reasoning: String,
@@ -93,6 +96,29 @@ pub struct StreamableAgentResponse {
     catch_callbacks: Vec<CatchCallback>,
     streamed: Option<StreamedAgentResponse>,
     has_yielded: bool,
+    stored: StoredTurn,
+}
+
+/// Where a remembered stream reports the rows it wrote, from inside the stream.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct StoredTurn(std::sync::Arc<std::sync::Mutex<Option<StoredIds>>>);
+
+#[derive(Debug, Clone, Default)]
+pub(crate) struct StoredIds {
+    pub conversation_id: Option<String>,
+    pub participant: Option<crate::conversations::Participant>,
+    pub user_message_id: Option<String>,
+    pub assistant_message_id: Option<String>,
+}
+
+impl StoredTurn {
+    pub(crate) fn set(&self, ids: StoredIds) {
+        *self.0.lock().unwrap_or_else(|e| e.into_inner()) = Some(ids);
+    }
+
+    fn take(&self) -> Option<StoredIds> {
+        self.0.lock().unwrap_or_else(|e| e.into_inner()).take()
+    }
 }
 
 impl std::fmt::Debug for StreamableAgentResponse {
@@ -110,6 +136,8 @@ impl StreamableAgentResponse {
         Self {
             invocation_id: invocation_id.into(),
             conversation_id: None,
+            user_message_id: None,
+            assistant_message_id: None,
             events: Vec::new(),
             text: None,
             reasoning: String::new(),
@@ -121,7 +149,14 @@ impl StreamableAgentResponse {
             catch_callbacks: Vec::new(),
             streamed: None,
             has_yielded: false,
+            stored: StoredTurn::default(),
         }
+    }
+
+    /// Read the rows a remembered stream stored from `stored` once the stream completes.
+    pub(crate) fn with_stored_turn(mut self, stored: StoredTurn) -> Self {
+        self.stored = stored;
+        self
     }
 
     /// Run a callback once the stream completes (at once, if it already has).
@@ -176,7 +211,16 @@ impl StreamableAgentResponse {
         if let Some(StreamEvent::StreamStart(start)) = self.events.iter().rev().find(|e| matches!(e, StreamEvent::StreamStart(_))) {
             self.meta.model = Some(start.model.clone());
         }
-        let streamed = StreamedAgentResponse::new(self.invocation_id.clone(), self.events.clone(), self.meta.clone());
+        let mut streamed = StreamedAgentResponse::new(self.invocation_id.clone(), self.events.clone(), self.meta.clone());
+        if let Some(stored) = self.stored.take() {
+            self.conversation_id = stored.conversation_id.clone().or(self.conversation_id.take());
+            self.user_message_id = stored.user_message_id.clone();
+            self.assistant_message_id = stored.assistant_message_id.clone();
+            streamed.response.conversation_id = stored.conversation_id;
+            streamed.response.conversation_participant = stored.participant;
+            streamed.response.user_message_id = stored.user_message_id;
+            streamed.response.assistant_message_id = stored.assistant_message_id;
+        }
         for callback in std::mem::take(&mut self.then_callbacks) {
             callback(&streamed);
         }
