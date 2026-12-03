@@ -12,11 +12,12 @@ use std::sync::Arc;
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
 use crate::agent::ProviderSelection;
-use crate::files::File;
+use crate::files::{File, FileSource};
+use crate::queued_generation::{QueuedGenerationResponse, generation_job};
 use crate::manager::AiManager;
 use crate::provider_options::ForProvider;
 use crate::providers::Provider;
@@ -208,6 +209,27 @@ impl Image {
     pub fn assert_nothing_generated() {
         assert!(Self::recorded().is_empty(), "Unexpected image generations were recorded.");
     }
+
+    /// The prompts a faked `queue()` recorded.
+    #[track_caller]
+    pub fn queued() -> Vec<QueuedImagePrompt> {
+        AiManager::current().images_fake().map(|fake| fake.queued()).unwrap_or_default()
+    }
+
+    #[track_caller]
+    pub fn assert_queued(callback: impl Fn(&QueuedImagePrompt) -> bool) {
+        assert!(Self::queued().iter().any(callback), "An expected queued image generation was not recorded.");
+    }
+
+    #[track_caller]
+    pub fn assert_not_queued(callback: impl Fn(&QueuedImagePrompt) -> bool) {
+        assert!(!Self::queued().iter().any(callback), "An unexpected queued image generation was recorded.");
+    }
+
+    #[track_caller]
+    pub fn assert_nothing_queued() {
+        assert!(Self::queued().is_empty(), "Unexpected queued image generations were recorded.");
+    }
 }
 
 /// PHP's `PendingImageGeneration`: configure, then `.generate().await`.
@@ -303,6 +325,27 @@ impl PendingImageGeneration {
     pub fn with_headers_using(mut self, resolve: impl Fn(&Provider) -> Option<Value> + Send + Sync + 'static) -> Self {
         self.headers = ForProvider::Resolved(Arc::new(resolve));
         self
+    }
+
+    /// PHP's `queue()`: generate the image on the queue. Await the result to dispatch it. Only
+    /// local images or images stored on a disk may be attachments.
+    pub fn queue(self) -> QueuedGenerationResponse<GenerateImage> {
+        if self.attachments.iter().any(|file| !matches!(file.source, FileSource::Local { .. } | FileSource::Stored { .. })) {
+            return QueuedGenerationResponse::new(Err(Error::Logic(
+                "Only local images or images stored on a filesystem disk may be attachments for queued image generations.".into(),
+            )));
+        }
+        QueuedGenerationResponse::new(Ok(GenerateImage::new(QueuedImageRequest {
+            prompt: self.prompt.clone(),
+            attachments: self.attachments.iter().map(File::to_value).collect(),
+            size: self.size.clone(),
+            quality: self.quality.clone(),
+            timeout: self.timeout,
+            provider: self.provider.clone(),
+            model: self.model.clone(),
+            provider_options: self.provider_options.queueable(),
+            headers: self.headers.queueable(),
+        })))
     }
 
     pub async fn generate(self) -> Result<ImageResponse, Error> {
@@ -443,14 +486,24 @@ impl From<FakeImageResponse> for FakeImageResponses {
 
 /// PHP's `FakeImageGateway`.
 pub struct FakeImageGateway {
+    queued: std::sync::Mutex<Vec<QueuedImagePrompt>>,
     responses: FakeImageResponses,
     index: AtomicUsize,
     prevent_stray: AtomicBool,
 }
 
 impl FakeImageGateway {
+    /// The prompts `queue()` recorded while this fake was active.
+    pub fn queued(&self) -> Vec<QueuedImagePrompt> {
+        self.queued.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    pub(crate) fn record_queued(&self, prompt: QueuedImagePrompt) {
+        self.queued.lock().unwrap_or_else(|e| e.into_inner()).push(prompt);
+    }
+
     pub fn new(responses: FakeImageResponses) -> Self {
-        Self { responses, index: AtomicUsize::new(0), prevent_stray: AtomicBool::new(false) }
+        Self { responses, index: AtomicUsize::new(0), prevent_stray: AtomicBool::new(false), queued: Default::default() }
     }
 
     pub fn prevent_stray_images(&self) -> &Self {
@@ -483,3 +536,91 @@ impl FakeImageGateway {
         ))
     }
 }
+
+fn restore_files(values: &[Value]) -> Result<Vec<File>, Error> {
+    values.iter().map(|value| File::from_value(value)?.ok_or_else(|| Error::invalid("A queued attachment could not be restored."))).collect()
+}
+
+/// PHP's `QueuedImagePrompt`: what a faked `queue()` records.
+#[derive(Debug, Clone)]
+pub struct QueuedImagePrompt {
+    pub prompt: String,
+    pub attachments: Vec<File>,
+    pub size: Option<String>,
+    pub quality: Option<String>,
+    pub provider: Option<ProviderSelection>,
+    pub model: Option<String>,
+    pub timeout: Option<u64>,
+    pub provider_options: Map<String, Value>,
+}
+
+impl QueuedImagePrompt {
+    pub fn contains(&self, needle: &str) -> bool {
+        self.prompt.contains(needle)
+    }
+
+    pub fn is_square(&self) -> bool {
+        self.size.as_deref() == Some("1:1")
+    }
+
+    pub fn is_landscape(&self) -> bool {
+        self.size.as_deref() == Some("3:2")
+    }
+
+    pub fn is_portrait(&self) -> bool {
+        self.size.as_deref() == Some("2:3")
+    }
+}
+
+/// What a [`GenerateImage`] job stores.
+#[doc(hidden)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct QueuedImageRequest {
+    prompt: String,
+    attachments: Vec<Value>,
+    size: Option<String>,
+    quality: Option<String>,
+    timeout: Option<u64>,
+    provider: Option<ProviderSelection>,
+    model: Option<String>,
+    provider_options: Map<String, Value>,
+    headers: Map<String, Value>,
+}
+
+impl QueuedImageRequest {
+    async fn generate(self) -> Result<ImageResponse, Error> {
+        let mut pending = PendingImageGeneration::new(self.prompt);
+        pending.attachments = restore_files(&self.attachments)?;
+        pending.size = self.size;
+        pending.quality = self.quality;
+        pending.timeout = self.timeout;
+        pending.provider = self.provider;
+        pending.model = self.model;
+        pending.provider_options = ForProvider::Fixed(self.provider_options);
+        pending.headers = ForProvider::Fixed(self.headers);
+        pending.generate().await
+    }
+
+    fn record_if_faked(&self) {
+        if let Some(fake) = AiManager::current().images_fake() {
+            fake.record_queued(QueuedImagePrompt {
+                prompt: self.prompt.clone(),
+                attachments: restore_files(&self.attachments).unwrap_or_default(),
+                size: self.size.clone(),
+                quality: self.quality.clone(),
+                provider: self.provider.clone(),
+                model: self.model.clone(),
+                timeout: self.timeout,
+                provider_options: self.provider_options.clone(),
+            });
+        }
+    }
+}
+
+generation_job!(
+    /// The job `queue()` dispatches: generates the image (PHP's `GenerateImage`).
+    GenerateImage,
+    QueuedImageRequest,
+    ImageResponse,
+    "laravel_ai.generate_image"
+);

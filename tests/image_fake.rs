@@ -1,13 +1,19 @@
 //! Ported from tests/Feature/ImageFakeTest.php.
 //!
-//! Not ported: the queued image cases, which come with the queue port, and storing an image
-//! publicly, since the Rust storage disks have no per-file visibility.
+//! Skipped: "storing an image publicly passes public visibility to the disk", since the Rust
+//! storage disks have no per-file visibility.
+//!
+//! PHP's `Queue::fake()` is `laravel::queue::fake()`, and a queued generation is dispatched when
+//! the value `queue()` returns is awaited.
 
 mod common;
 
 use laravel::config::filesystems::{Filesystems, LocalDisk};
 use laravel::testing::prelude::*;
-use laravel_ai_rs::image::{FakeImageResponse, GeneratedImage, Image, ImageResponse, ImageUsage};
+use std::sync::{Arc, Mutex};
+
+use laravel_ai_rs::agent::ProviderSelection;
+use laravel_ai_rs::image::{FakeImageResponse, GenerateImage, GeneratedImage, Image, ImageResponse, ImageUsage};
 use laravel_ai_rs::responses::data::Meta;
 use laravel_ai_rs::{Error, Lab};
 
@@ -185,6 +191,77 @@ async fn image_timeout_is_recorded_for_generated_and_queued_prompts(_app: Applic
     Image::fake(());
 
     Image::of("First prompt").timeout(45).generate().await.unwrap();
+    Image::of("Second prompt").timeout(90).queue().await.unwrap();
 
     Image::assert_generated(|prompt| prompt.timeout == Some(45));
+    Image::assert_queued(|prompt| prompt.timeout == Some(90));
+}
+
+#[laravel::test(app = common::create)]
+async fn queued_images_can_be_faked(_app: Application) {
+    Image::fake(());
+
+    Image::of("First prompt").queue().await.unwrap();
+
+    Image::assert_queued(|prompt| prompt.prompt == "First prompt");
+    Image::assert_not_queued(|prompt| prompt.contains("Second prompt"));
+
+    Image::assert_queued(|prompt| prompt.prompt == "First prompt");
+
+    Image::assert_not_queued(|prompt| prompt.prompt == "Second prompt");
+}
+
+#[laravel::test(app = common::create)]
+async fn queued_images_can_be_faked_and_then_callback_is_executed(_app: Application) {
+    Image::fake(vec![FakeImageResponse::from(base64("image"))]);
+    let received: Arc<Mutex<Option<ImageResponse>>> = Arc::default();
+    let slot = received.clone();
+
+    Image::of("First prompt").queue().then(move |response| *slot.lock().unwrap() = Some(response.clone())).await.unwrap();
+
+    Image::assert_queued(|prompt| prompt.prompt == "First prompt");
+
+    let response = received.lock().unwrap().take().expect("then() callback was never invoked");
+    assert_eq!(response.first_image().unwrap().image, base64("image"));
+}
+
+#[laravel::test(app = common::create)]
+async fn queued_images_can_be_faked_and_then_callback_is_not_executed_if_queue_is_faked(_app: Application) {
+    Image::fake(vec![FakeImageResponse::from(base64("image"))]);
+    let queue = laravel::queue::fake();
+    let received: Arc<Mutex<Option<ImageResponse>>> = Arc::default();
+    let slot = received.clone();
+
+    Image::of("First prompt").queue().then(move |response| *slot.lock().unwrap() = Some(response.clone())).await.unwrap();
+
+    Image::assert_queued(|prompt| prompt.prompt == "First prompt");
+
+    assert!(received.lock().unwrap().is_none());
+
+    queue.assert_pushed::<GenerateImage>();
+}
+
+#[laravel::test(app = common::create)]
+async fn can_assert_no_images_were_queued(_app: Application) {
+    Image::fake(());
+
+    Image::assert_nothing_queued();
+}
+
+#[laravel::test(app = common::create)]
+async fn queued_image_accepts_ai_provider_enum(_app: Application) {
+    Image::fake(());
+
+    Image::of("Queued enum image").provider(Lab::OpenAI).queue().await.unwrap();
+
+    Image::assert_queued(|prompt| prompt.prompt == "Queued enum image" && prompt.provider == Some(ProviderSelection::from(Lab::OpenAI)));
+}
+
+#[laravel::test(app = common::create)]
+async fn queued_image_size_and_quality_are_recorded(_app: Application) {
+    Image::fake(());
+
+    Image::of("A sunset").landscape().quality("low").queue().await.unwrap();
+
+    Image::assert_queued(|prompt| prompt.prompt == "A sunset" && prompt.size.as_deref() == Some("3:2") && prompt.quality.as_deref() == Some("low"));
 }
