@@ -145,7 +145,8 @@ impl PendingAgentPrompt {
             let will_retry = index + 1 < attempts;
             let (provider, model) = (prompt.provider.clone(), prompt.model.clone());
             let resolved = ResolvedApprovals::default();
-            match run_prompt(&manager, prompt.clone(), will_retry, resolved.clone()).await {
+            let context = run_context(&prompt);
+            match run_prompt(&manager, prompt.clone(), will_retry, resolved.clone(), context.clone()).await {
                 Ok(mut response) => {
                     if let Some(remembering) = &remembering {
                         remembering.finish(&prompt, &mut response).await?;
@@ -164,7 +165,12 @@ impl PendingAgentPrompt {
                     .await?;
                     last_error = Some(error);
                 }
-                Err(error) => return Err(error),
+                Err(error) => {
+                    if let Some(remembering) = &remembering {
+                        remembering.fail(&prompt, &error, &context).await?;
+                    }
+                    return Err(error);
+                }
             }
         }
         Err(last_error.unwrap_or_else(|| Error::Runtime("No AI providers were configured.".into())))
@@ -291,7 +297,8 @@ impl PendingAgentStream {
 
                 dispatch(StreamingAgent { invocation_id: prompt.invocation_id.clone(), prompt: prompt.clone() }).await?;
                 let resolved = ResolvedApprovals::default();
-                let mut events = stream_prompt(&manager, prompt.clone(), validated.clone(), resolved.clone());
+                let context = run_context(&prompt);
+                let mut events = stream_prompt(&manager, prompt.clone(), validated.clone(), resolved.clone(), context.clone());
                 let mut yielded = false;
                 let mut failed_over = false;
                 let mut text = String::new();
@@ -321,6 +328,9 @@ impl PendingAgentStream {
                         }
                         Err(error) => {
                             dispatch(AgentFailed { invocation_id: prompt.invocation_id.clone(), prompt: prompt.clone(), failure: (&error).into() }).await?;
+                            if let Some(remembering) = &remembering {
+                                remembering.fail(&prompt, &error, &context).await?;
+                            }
                             Err(error)?;
                         }
                     }
@@ -394,6 +404,7 @@ fn stream_prompt(
     prompt: AgentPrompt,
     validated: Option<Vec<crate::gateway::approvals::PendingCall>>,
     resolved: ResolvedApprovals,
+    context: crate::events::RunContext,
 ) -> BoxStream<'static, Result<StreamEvent, Error>> {
     if manager.has_fake_gateway_for(prompt.agent.agent_type_id()) {
         manager.record_prompt(prompt.clone());
@@ -414,7 +425,7 @@ fn stream_prompt(
             schema: None,
             options: Some(TextGenerationOptions::for_agent(agent.clone())),
             timeout: Some(prompt.timeout),
-            context: Some(run_context(&prompt)),
+            context: Some(context),
         },
         resume,
     )
@@ -422,7 +433,13 @@ fn stream_prompt(
 
 /// PHP's `GeneratesText::prompt()`, with its events: `PromptingAgent`, then `AgentPrompted`,
 /// or `AgentFailed` unless another provider will be tried.
-async fn run_prompt(manager: &AiManager, prompt: AgentPrompt, will_retry: bool, resolved: ResolvedApprovals) -> Result<AgentResponse, Error> {
+async fn run_prompt(
+    manager: &AiManager,
+    prompt: AgentPrompt,
+    will_retry: bool,
+    resolved: ResolvedApprovals,
+    context: crate::events::RunContext,
+) -> Result<AgentResponse, Error> {
     use crate::events::{AgentFailed, AgentPrompted, PromptingAgent, dispatch};
 
     if manager.has_fake_gateway_for(prompt.agent.agent_type_id()) {
@@ -431,7 +448,7 @@ async fn run_prompt(manager: &AiManager, prompt: AgentPrompt, will_retry: bool, 
     let invocation_id = prompt.invocation_id.clone();
     let result = async {
         dispatch(PromptingAgent { invocation_id: invocation_id.clone(), prompt: prompt.clone() }).await?;
-        generate_prompt(manager, prompt.clone(), resolved).await
+        generate_prompt(manager, prompt.clone(), resolved, context).await
     }
     .await;
     match result {
@@ -448,7 +465,12 @@ async fn run_prompt(manager: &AiManager, prompt: AgentPrompt, will_retry: bool, 
     }
 }
 
-async fn generate_prompt(manager: &AiManager, prompt: AgentPrompt, resolved: ResolvedApprovals) -> Result<AgentResponse, Error> {
+async fn generate_prompt(
+    manager: &AiManager,
+    prompt: AgentPrompt,
+    resolved: ResolvedApprovals,
+    context: crate::events::RunContext,
+) -> Result<AgentResponse, Error> {
     let agent = prompt.agent.clone();
     let messages = prompt_messages(&prompt);
     let schema = agent.schema();
@@ -466,7 +488,7 @@ async fn generate_prompt(manager: &AiManager, prompt: AgentPrompt, resolved: Res
             schema,
             options: Some(TextGenerationOptions::for_agent(agent.clone())),
             timeout: Some(prompt.timeout),
-            context: Some(run_context(&prompt)),
+            context: Some(context),
         }, resume)
         .await?;
 

@@ -60,6 +60,27 @@ impl Remembering {
         Ok(())
     }
 
+    /// PHP's `rememberFailedTurn()`: record the steps a run completed before it died, so the
+    /// tools it already ran are not lost with it. The caller skips an attempt another provider
+    /// will retry, which writes the turn itself.
+    pub(crate) async fn fail(&self, prompt: &AgentPrompt, error: &Error, context: &crate::events::RunContext) -> Result<(), Error> {
+        if !self.should_remember_turn(prompt) {
+            return Ok(());
+        }
+        let response = context.recorded_response();
+        // A resume that died before its first step still has to fail the row its approvals were written to...
+        if response.steps.is_empty() && !prompt.has_approval_decisions() {
+            return Ok(());
+        }
+        self.open_turn(prompt).await?;
+        let (participant_type, participant_id) = participant_keys(self.conversation().participant().as_ref());
+        let conversation_id = self.conversation().current().expect("an opened turn has a conversation");
+        store()
+            .store_assistant_message(&conversation_id, participant_type.as_deref(), participant_id.as_ref(), prompt, &response, Some(error))
+            .await?;
+        Ok(())
+    }
+
     fn should_remember_turn(&self, prompt: &AgentPrompt) -> bool {
         let conversation = self.conversation();
         conversation.has_participant() || conversation.current().is_some() || prompt.has_approval_decisions()

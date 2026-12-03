@@ -194,11 +194,44 @@ pub struct RunContext {
     pub agent: Arc<dyn Agent>,
     pub provider: Arc<Provider>,
     pub model: String,
+    /// The steps the run completed so far, shared by clones of this context.
+    steps: Arc<std::sync::Mutex<Vec<crate::responses::data::Step>>>,
 }
 
 impl RunContext {
     pub fn new(invocation_id: impl Into<String>, agent: Arc<dyn Agent>, provider: Arc<Provider>, model: impl Into<String>) -> Self {
-        Self { invocation_id: invocation_id.into(), agent, provider, model: model.into() }
+        Self { invocation_id: invocation_id.into(), agent, provider, model: model.into(), steps: Arc::default() }
+    }
+
+    fn recorded_steps(&self) -> std::sync::MutexGuard<'_, Vec<crate::responses::data::Step>> {
+        self.steps.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Keep the step the model just produced, so a run that dies later can still be recorded
+    /// as far as it got.
+    pub(crate) fn record_step(&self, step: crate::responses::data::Step) {
+        self.recorded_steps().push(step);
+    }
+
+    /// Answer the step being worked on, one tool at a time, so a step that dies partway keeps
+    /// the tools that ran.
+    pub(crate) fn record_tool_result(&self, result: crate::responses::data::ToolResult) {
+        if let Some(step) = self.recorded_steps().last_mut() {
+            step.tool_results.push(result);
+        }
+    }
+
+    /// The response the run had built by the time it ended, however it ended.
+    pub(crate) fn recorded_response(&self) -> crate::responses::AgentResponse {
+        use crate::responses::data::Meta;
+
+        let steps = self.recorded_steps().clone();
+        let usage = steps.iter().fold(TextUsage::default(), |total, step| total.add(&step.usage));
+        let (text, meta) = match steps.last() {
+            Some(last) => (last.text.clone(), last.meta.clone()),
+            None => (String::new(), Meta::new(self.provider.name(), self.model.clone())),
+        };
+        crate::responses::AgentResponse::new(self.invocation_id.clone(), crate::responses::TextResponse::new(text, usage, meta).with_steps(steps))
     }
 
     pub(crate) async fn starting_step(

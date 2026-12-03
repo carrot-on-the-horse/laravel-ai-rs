@@ -259,6 +259,9 @@ impl TextGenerationLoop {
 
             // Recorded before the tools run, so a step that fails partway is kept as far as it got.
             state.steps.push(build_step(&result));
+            if let Some(context) = &context {
+                context.record_step(build_step(&result));
+            }
             report_step_completed(context.as_ref(), attempt.as_ref(), &result).await?;
             state.usage = state.usage.add(&result.usage);
 
@@ -464,6 +467,9 @@ impl TextGenerationLoop {
                 }
 
                 state.steps.push(build_step(&result));
+                if let Some(context) = &context {
+                    context.record_step(build_step(&result));
+                }
                 report_step_completed(context.as_ref(), attempt.as_ref(), &result).await?;
                 state.usage = state.usage.add(&result.usage);
                 final_reason = Some(result.finish_reason);
@@ -597,7 +603,7 @@ async fn step_tool_results(
     let (resolved, pending) = resolve_tool_calls(&result.tool_calls, tools, is_final_step, repairs)?;
     let mut results = Vec::new();
     for call in resolved {
-        results.push(tool_result_for(call, tools, is_final_step, repairs, context).await?);
+        results.push(recorded_tool_result(tool_result_for(call, tools, is_final_step, repairs, context).await?, context));
     }
     Ok((results, pending))
 }
@@ -676,6 +682,14 @@ async fn tool_result_for(
         return Ok(failed(call, "The agent reached its maximum number of steps without running this tool call.".into()));
     }
     execute_tool(call, tool, &call.arguments, context).await
+}
+
+/// PHP's `recordedToolResult()`: answer the recorded step with the result its tool produced.
+fn recorded_tool_result(result: ToolResult, context: Option<&RunContext>) -> ToolResult {
+    if let Some(context) = context {
+        context.record_tool_result(result.clone());
+    }
+    result
 }
 
 /// Run `tool` for `call` with `arguments`, reporting its events. A tool error becomes a failed

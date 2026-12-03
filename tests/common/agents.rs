@@ -590,3 +590,49 @@ impl Agent for RememberingApprovableAgent {
         vec![Arc::new(ApprovableNumberGenerator)]
     }
 }
+
+/// tests/Fixtures/Agents/RememberingMultiStepApprovableAgent.php
+#[derive(Default)]
+#[allow(dead_code)]
+pub struct RememberingMultiStepApprovableAgent {
+    pub conversation: laravel_ai_rs::conversations::Conversation,
+}
+
+impl Agent for RememberingMultiStepApprovableAgent {
+    fn instructions(&self) -> String {
+        "You are a helpful assistant that generates a number, then generates a gated number.".into()
+    }
+
+    fn conversation(&self) -> Option<&laravel_ai_rs::conversations::Conversation> {
+        Some(&self.conversation)
+    }
+
+    fn tools(&self) -> Vec<Arc<dyn Tool>> {
+        vec![Arc::new(FixedNumberGenerator { throws_exception: false }), Arc::new(ApprovableNumberGenerator)]
+    }
+}
+
+/// tests/Fixtures/Agents/RememberingStructuredApprovableAgent.php
+#[derive(Default)]
+#[allow(dead_code)]
+pub struct RememberingStructuredApprovableAgent {
+    pub conversation: laravel_ai_rs::conversations::Conversation,
+}
+
+impl Agent for RememberingStructuredApprovableAgent {
+    fn instructions(&self) -> String {
+        "You are a helpful assistant that always uses the available tool to generate a number.".into()
+    }
+
+    fn conversation(&self) -> Option<&laravel_ai_rs::conversations::Conversation> {
+        Some(&self.conversation)
+    }
+
+    fn tools(&self) -> Vec<Arc<dyn Tool>> {
+        vec![Arc::new(ApprovableNumberGenerator)]
+    }
+
+    fn schema(&self) -> Option<Vec<(String, Type)>> {
+        Some(vec![("number".into(), JsonSchema::integer().required())])
+    }
+}
