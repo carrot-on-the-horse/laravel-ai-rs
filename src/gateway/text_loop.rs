@@ -572,7 +572,13 @@ async fn tool_result_for(
     }
     let started = Instant::now();
     let request = ToolRequest::new(call.arguments.clone()).with_ids(Some(call.id.clone()), Some(tool_invocation_id.clone()));
-    Ok(match tool.handle(request).await {
+    let handled = match context {
+        Some(context) => {
+            crate::support::within_parent_invocation(context.invocation_id.clone(), tool_invocation_id.clone(), tool.handle(request)).await
+        }
+        None => tool.handle(request).await,
+    };
+    Ok(match handled {
         Ok(output) => {
             let output = Value::String(output);
             if let Some(context) = context {

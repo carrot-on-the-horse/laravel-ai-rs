@@ -179,6 +179,8 @@ async fn timeout_is_preserved_when_revising_agent_prompt(_app: Application) {
         model: "test-model".into(),
         timeout: 150,
         invocation_id: "test".into(),
+        parent_invocation_id: None,
+        parent_tool_invocation_id: None,
     };
 
     let revised = prompt.revise("Revised prompt");

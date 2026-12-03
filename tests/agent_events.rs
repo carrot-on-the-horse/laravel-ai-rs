@@ -2,12 +2,16 @@
 //!
 //! PHP runs the failover cases against Groq; until that provider lands they run against two
 //! OpenAI-driver providers, which fail over the same way. Events carry a `Failure` (message,
-//! failoverable, rate limited, stream error) where PHP carries the exception. Sub-agent,
-//! conversation title, approval and parent-invocation cases come with those features.
+//! failoverable, rate limited, stream error) where PHP carries the exception. Shared-provider,
+//! conversation title and approval cases come with those features. A streamed sub-agent runs to
+//! completion inside its tool call; streaming its events through the parent comes later.
 
 mod common;
 
-use common::agents::{AssistantAgent, MultiStepToolAgent, ToolUsingAgent};
+use std::any::TypeId;
+use std::sync::Arc;
+
+use common::agents::{AssistantAgent, DelegatingAgent, MultiStepToolAgent, ResearchAgent, ToolUsingAgent};
 use common::openai::{completed, fake_response, output_text_delta, output_text_done, response_created, sse_response};
 use laravel::event;
 use laravel::http::client;
@@ -21,7 +25,8 @@ use laravel_ai_rs::gateway::fake::FakeResponse;
 use laravel_ai_rs::messages::Message;
 use laravel_ai_rs::middleware::{Next, PendingStep, middleware};
 use laravel_ai_rs::responses::data::{FinishReason, ToolCall};
-use laravel_ai_rs::{AgentExt, Error, Promptable};
+use laravel_ai_rs::streaming::events::StreamEvent;
+use laravel_ai_rs::{Agent, AgentExt, Error, Promptable, Tool, ToolError, ToolRequest};
 use serde_json::{Map, json};
 
 fn app() -> Application {
@@ -334,4 +339,146 @@ async fn a_failing_stream_dispatches_agent_failed_instead_of_agent_streamed(_app
     events.assert_dispatched::<StepFailed>();
     events.assert_dispatched_where::<AgentFailed>(|e| e.invocation_id == response.invocation_id && e.failure.message == "Stream exploded.");
     events.assert_not_dispatched::<AgentStreamed>();
+}
+
+fn research_fails() -> FakeResponse {
+    FakeResponse::fail(|| Error::Runtime("Research failed.".into()))
+}
+
+fn delegate_call(id: &str) -> FakeResponse {
+    let serde_json::Value::Object(arguments) = json!({"task": "Research Laravel"}) else { unreachable!() };
+    ToolCall::new(id, "research_agent", arguments).into()
+}
+
+#[laravel::test(app = app)]
+async fn a_sub_agent_that_throws_dispatches_tool_failed_and_the_run_continues(_app: Application) {
+    let events = event::fake();
+    DelegatingAgent::fake([delegate_call("call_123"), "The research could not be completed.".into()]);
+    ResearchAgent::fake([research_fails()]);
+
+    let response = DelegatingAgent.prompt("Delegate research about Laravel").await.unwrap();
+
+    let invoking = events.dispatched::<InvokingTool>().remove(0);
+    events.assert_dispatched_where::<ToolFailed>(|e| e.tool_invocation_id == invoking.tool_invocation_id && e.error == "Research failed.");
+    events.assert_not_dispatched::<ToolInvoked>();
+    events.assert_dispatched_where::<AgentFailed>(|e| e.prompt.agent.agent_type_id() == TypeId::of::<ResearchAgent>());
+    let result = &response.steps[0].tool_results[0];
+    assert!(result.failed);
+    assert_eq!(result.result, json!("The tool call failed: Research failed."));
+}
+
+#[laravel::test(app = app)]
+async fn a_sub_agent_that_throws_while_streamed_as_a_tool_dispatches_tool_failed_and_the_run_continues(_app: Application) {
+    let events = event::fake();
+    DelegatingAgent::fake([delegate_call("call_123"), "The research could not be completed.".into()]);
+    ResearchAgent::fake([research_fails()]);
+
+    let mut response = DelegatingAgent.stream("Delegate research about Laravel").await.unwrap();
+    let streamed = response.collect_events().await.unwrap();
+
+    let invoking = events.dispatched::<InvokingTool>().remove(0);
+    events.assert_dispatched_where::<ToolFailed>(|e| e.tool_invocation_id == invoking.tool_invocation_id && e.error == "Research failed.");
+    events.assert_not_dispatched::<ToolInvoked>();
+    events.assert_dispatched_where::<AgentFailed>(|e| e.prompt.agent.agent_type_id() == TypeId::of::<ResearchAgent>());
+    let result = streamed
+        .iter()
+        .find_map(|event| match event {
+            StreamEvent::ToolResult(result) if !result.preliminary => Some(result),
+            _ => None,
+        })
+        .unwrap();
+    assert!(!result.successful);
+    assert_eq!(result.error.as_deref(), Some("The tool call failed: Research failed."));
+}
+
+#[laravel::test(app = app)]
+async fn a_sub_agent_prompt_is_linked_to_the_parent_invocation_and_tool_invocation(_app: Application) {
+    let events = event::fake();
+    DelegatingAgent::fake([delegate_call("call_123"), "Research delegated.".into()]);
+    ResearchAgent::fake(["Research result"]);
+
+    let response = DelegatingAgent.prompt("Delegate research about Laravel").await.unwrap();
+
+    let invoking = events.dispatched::<InvokingTool>().remove(0);
+    events.assert_dispatched_where::<PromptingAgent>(|e| {
+        e.prompt.agent.agent_type_id() == TypeId::of::<ResearchAgent>()
+            && e.prompt.parent_invocation_id.as_deref() == Some(response.invocation_id.as_str())
+            && e.prompt.parent_tool_invocation_id.as_deref() == Some(invoking.tool_invocation_id.as_str())
+    });
+    events.assert_dispatched_where::<PromptingAgent>(|e| {
+        e.prompt.agent.agent_type_id() == TypeId::of::<DelegatingAgent>()
+            && e.prompt.parent_invocation_id.is_none()
+            && e.prompt.parent_tool_invocation_id.is_none()
+    });
+}
+
+/// tests/Fixtures/Tools/AgentCallingTool.php
+struct AgentCallingTool;
+
+#[async_trait::async_trait]
+impl Tool for AgentCallingTool {
+    fn description(&self) -> String {
+        "Delegates to a research agent from within the tool handler.".into()
+    }
+
+    async fn handle(&self, _request: ToolRequest) -> Result<String, ToolError> {
+        let response = ResearchAgent.prompt("Research Laravel").await.map_err(|e| ToolError::new(e.to_string()))?;
+        Ok(response.text.clone())
+    }
+}
+
+/// tests/Fixtures/Agents/DelegatingViaCustomToolAgent.php
+struct DelegatingViaCustomToolAgent;
+
+impl Agent for DelegatingViaCustomToolAgent {
+    fn instructions(&self) -> String {
+        "You delegate through a hand written tool.".into()
+    }
+
+    fn tools(&self) -> Vec<Arc<dyn Tool>> {
+        vec![Arc::new(AgentCallingTool)]
+    }
+}
+
+#[laravel::test(app = app)]
+async fn an_agent_prompted_from_a_hand_written_tool_is_linked_to_the_parent_invocation(_app: Application) {
+    let events = event::fake();
+    DelegatingViaCustomToolAgent::fake([FakeResponse::from(ToolCall::new("call_1", "AgentCallingTool", Map::new())), "Done.".into()]);
+    ResearchAgent::fake(["Research result"]);
+
+    let response = DelegatingViaCustomToolAgent.prompt("Go").await.unwrap();
+
+    let invoking = events.dispatched::<InvokingTool>().remove(0);
+    events.assert_dispatched_where::<PromptingAgent>(|e| {
+        e.prompt.agent.agent_type_id() == TypeId::of::<ResearchAgent>()
+            && e.prompt.parent_invocation_id.as_deref() == Some(response.invocation_id.as_str())
+            && e.prompt.parent_tool_invocation_id.as_deref() == Some(invoking.tool_invocation_id.as_str())
+    });
+}
+
+#[laravel::test(app = app)]
+async fn the_parent_invocation_is_restored_once_a_tool_call_finishes(_app: Application) {
+    let events = event::fake();
+    DelegatingAgent::fake([delegate_call("call_1"), "Delegated.".into()]);
+    ResearchAgent::fake(["Research result"]);
+    DelegatingAgent.prompt("Delegate").await.unwrap();
+
+    ResearchAgent::fake(["Standalone result"]);
+    ResearchAgent.prompt("Standalone").await.unwrap();
+
+    let standalone = events
+        .dispatched::<PromptingAgent>()
+        .into_iter()
+        .rev()
+        .find(|e| e.prompt.agent.agent_type_id() == TypeId::of::<ResearchAgent>())
+        .unwrap();
+    assert!(standalone.prompt.parent_invocation_id.is_none());
+    assert!(standalone.prompt.parent_tool_invocation_id.is_none());
+}
+
+#[test]
+fn the_parent_invocation_never_travels_outside_the_current_process() {
+    // The pair lives in a task-local scoped to the tool call's future, so nothing outside it
+    // (a queued job, a later prompt, another task) can observe it.
+    assert_eq!(laravel_ai_rs::support::parent_invocation(), (None, None));
 }

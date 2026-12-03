@@ -15,6 +15,10 @@ pub struct AgentPrompt {
     pub model: String,
     pub timeout: u64,
     pub invocation_id: String,
+    /// The run that prompted this agent from one of its tools (PHP's `parentInvocationId`).
+    pub parent_invocation_id: Option<String>,
+    /// The tool call this agent was prompted from (PHP's `parentToolInvocationId`).
+    pub parent_tool_invocation_id: Option<String>,
 }
 
 impl std::fmt::Debug for AgentPrompt {

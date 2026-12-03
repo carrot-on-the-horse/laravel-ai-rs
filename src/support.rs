@@ -107,3 +107,21 @@ pub(crate) async fn sleep(duration: std::time::Duration) {
         laravel::task::sleep(duration).await;
     }
 }
+
+tokio::task_local! {
+    /// PHP's `ParentInvocation`: the run and tool call an agent is being prompted from. It lives
+    /// only for the tool call's future, so it never leaks into queued work or later prompts.
+    static PARENT_INVOCATION: (String, String);
+}
+
+/// Run `future` as the tool call `tool_invocation_id` of run `invocation_id`.
+pub(crate) async fn within_parent_invocation<F: std::future::Future>(invocation_id: String, tool_invocation_id: String, future: F) -> F::Output {
+    PARENT_INVOCATION.scope((invocation_id, tool_invocation_id), future).await
+}
+
+/// The `(invocation_id, tool_invocation_id)` an agent is being prompted from, if any.
+pub fn parent_invocation() -> (Option<String>, Option<String>) {
+    PARENT_INVOCATION
+        .try_with(|(invocation, tool)| (Some(invocation.clone()), Some(tool.clone())))
+        .unwrap_or((None, None))
+}

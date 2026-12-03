@@ -420,3 +420,93 @@ impl Agent for StoredToolAgent {
         Some(options)
     }
 }
+
+/// tests/Fixtures/Agents/ResearchAgent.php
+#[allow(dead_code)]
+pub struct ResearchAgent;
+
+impl Agent for ResearchAgent {
+    fn instructions(&self) -> String {
+        "You are a research agent. Summarize your findings concisely.".into()
+    }
+
+    fn name(&self) -> String {
+        "research_agent".into()
+    }
+
+    fn description(&self) -> Option<String> {
+        Some("Research a topic in depth and return a summary.".into())
+    }
+}
+
+/// tests/Fixtures/Agents/DelegatingAgent.php
+#[allow(dead_code)]
+pub struct DelegatingAgent;
+
+impl Agent for DelegatingAgent {
+    fn instructions(&self) -> String {
+        "You are a project manager that delegates research tasks to your research_agent sub-agent.".into()
+    }
+
+    fn tools(&self) -> Vec<Arc<dyn Tool>> {
+        vec![laravel_ai_rs::AgentTool::of(ResearchAgent)]
+    }
+}
+
+/// tests/Fixtures/Agents/MiddleManagerAgent.php
+#[allow(dead_code)]
+pub struct MiddleManagerAgent;
+
+impl Agent for MiddleManagerAgent {
+    fn instructions(&self) -> String {
+        "You are a middle manager that breaks down tasks and delegates to the research_agent sub-agent.".into()
+    }
+
+    fn name(&self) -> String {
+        "middle_manager".into()
+    }
+
+    fn description(&self) -> Option<String> {
+        Some("Delegate specialized research tasks to the research agent.".into())
+    }
+
+    fn tools(&self) -> Vec<Arc<dyn Tool>> {
+        vec![laravel_ai_rs::AgentTool::of(ResearchAgent)]
+    }
+}
+
+/// tests/Fixtures/Agents/OrchestratorAgent.php
+#[allow(dead_code)]
+pub struct OrchestratorAgent;
+
+impl Agent for OrchestratorAgent {
+    fn instructions(&self) -> String {
+        "You are an orchestrator that breaks down complex tasks and delegates to the middle_manager sub-agent.".into()
+    }
+
+    fn name(&self) -> String {
+        "orchestrator".into()
+    }
+
+    fn description(&self) -> Option<String> {
+        Some("Orchestrate complex tasks by delegating to specialized sub-agents.".into())
+    }
+
+    fn tools(&self) -> Vec<Arc<dyn Tool>> {
+        vec![laravel_ai_rs::AgentTool::of(MiddleManagerAgent)]
+    }
+}
+
+/// tests/Fixtures/Agents/ThrowingToolAgent.php
+#[allow(dead_code)]
+pub struct ThrowingToolAgent;
+
+impl Agent for ThrowingToolAgent {
+    fn instructions(&self) -> String {
+        "You are a helpful assistant that always uses the available tool to generate a number.".into()
+    }
+
+    fn tools(&self) -> Vec<Arc<dyn Tool>> {
+        vec![Arc::new(super::tools::FixedNumberGenerator { throws_exception: true })]
+    }
+}

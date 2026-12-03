@@ -142,6 +142,7 @@ impl PendingAgentPrompt {
     fn agent_prompt(&self, manager: &AiManager, name: &str, model: Option<String>, invocation_id: &str) -> Result<AgentPrompt, Error> {
         let provider = manager.text_provider_for(self.agent.agent_type_id(), name)?;
         let model = model.unwrap_or_else(|| self.default_model_for(&provider));
+        let (parent_invocation_id, parent_tool_invocation_id) = crate::support::parent_invocation();
         Ok(AgentPrompt {
             agent: self.agent.clone(),
             prompt: self.prompt.clone(),
@@ -150,6 +151,8 @@ impl PendingAgentPrompt {
             model,
             timeout: self.timeout.or_else(|| self.agent.timeout()).unwrap_or(60),
             invocation_id: invocation_id.to_string(),
+            parent_invocation_id,
+            parent_tool_invocation_id,
         })
     }
 }

@@ -49,5 +49,5 @@ pub use image::Image;
 pub use lab::Lab;
 pub use promptable::Promptable;
 pub use service_provider::AiServiceProvider;
-pub use tool::{Tool, ToolError, ToolRequest};
+pub use tool::{AgentTool, Tool, ToolError, ToolRequest};
 pub use tool_choice::ToolChoice;

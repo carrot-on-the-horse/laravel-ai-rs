@@ -72,6 +72,13 @@ pub trait Agent: Send + Sync + 'static {
         short_type_name::<Self>()
     }
 
+    /// `CanActAsTool::description()`: what the agent does, used when it is offered to another
+    /// agent as a tool. Without one, [`crate::tool::AgentTool`] uses a generic description that
+    /// never leaks the instructions.
+    fn description(&self) -> Option<String> {
+        None
+    }
+
     #[doc(hidden)]
     fn agent_type_id(&self) -> std::any::TypeId {
         std::any::TypeId::of::<Self>()
@@ -222,6 +229,9 @@ impl<A: Agent> Agent for Configured<A> {
     }
     fn name(&self) -> String {
         self.inner.name()
+    }
+    fn description(&self) -> Option<String> {
+        self.inner.description()
     }
     fn agent_type_id(&self) -> std::any::TypeId {
         self.inner.agent_type_id()
