@@ -201,7 +201,8 @@ async fn a_request_that_is_still_rate_limited_after_the_retry_fails_over(_app: A
 
 #[laravel::test(app = app)]
 async fn a_request_is_not_retried_without_a_short_retry_after_on_a_failoverable_status(_app: Application) {
-    let cases: [(&str, u16, &[(&str, &str)]); 5] = [
+    type Case<'a> = (&'a str, u16, &'a [(&'a str, &'a str)]);
+    let cases: [Case; 5] = [
         ("no-header", 429, &[]),
         ("long-delay", 429, &[("Retry-After", "60")]),
         ("http-date", 429, &[("Retry-After", "Wed, 21 Oct 2026 07:28:00 GMT")]),
