@@ -6,15 +6,20 @@ pub(crate) mod http;
 pub mod anthropic;
 pub mod cohere;
 pub mod elevenlabs;
+pub mod deepseek;
 pub mod voyageai;
 pub mod gemini;
+pub mod groq;
 pub mod jina;
 pub mod mistral;
 pub mod ollama;
 pub mod openai;
+pub mod openai_compatible;
 pub mod options;
 mod structured;
 pub mod text_loop;
+pub mod xai;
+pub mod azure;
 
 pub use structured::decode_structured_output;
 

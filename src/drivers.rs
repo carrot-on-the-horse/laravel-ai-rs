@@ -15,6 +15,11 @@ pub(crate) fn text_gateway(driver: &str, _settings: &Map<String, Value>) -> Opti
         "mistral" => Some(Arc::new(crate::gateway::mistral::MistralGateway::new())),
         "ollama" => Some(Arc::new(crate::gateway::ollama::OllamaGateway::new())),
         "cohere" => Some(Arc::new(crate::gateway::cohere::CohereGateway)),
+        "deepseek" => Some(Arc::new(crate::gateway::deepseek::DeepSeekGateway::new())),
+        "groq" => Some(Arc::new(crate::gateway::groq::GroqGateway::new())),
+        "xai" => Some(Arc::new(crate::gateway::xai::XaiGateway::new())),
+        "openai-compatible" => Some(Arc::new(crate::gateway::openai_compatible::OpenAiCompatibleGateway::new())),
+        "azure" => Some(Arc::new(crate::gateway::azure::AzureOpenAiGateway::new())),
         _ => None,
     }
 }
@@ -28,6 +33,8 @@ pub(crate) fn embedding_gateway(driver: &str) -> Option<Arc<dyn EmbeddingGateway
         "jina" => Some(Arc::new(crate::gateway::jina::JinaGateway)),
         "mistral" => Some(Arc::new(crate::gateway::mistral::MistralGateway::new())),
         "ollama" => Some(Arc::new(crate::gateway::ollama::OllamaGateway::new())),
+        "openai-compatible" => Some(Arc::new(crate::gateway::openai_compatible::OpenAiCompatibleGateway::new())),
+        "azure" => Some(Arc::new(crate::gateway::azure::AzureOpenAiGateway::new())),
         _ => None,
     }
 }
@@ -36,6 +43,8 @@ pub(crate) fn image_gateway(driver: &str) -> Option<Arc<dyn crate::image::ImageG
     match driver {
         "openai" => Some(Arc::new(crate::gateway::openai::OpenAiGateway::new())),
         "gemini" => Some(Arc::new(crate::gateway::gemini::GeminiGateway::new())),
+        "xai" => Some(Arc::new(crate::gateway::xai::XaiImageGateway)),
+        "azure" => Some(Arc::new(crate::gateway::azure::AzureOpenAiGateway::new())),
         _ => None,
     }
 }
@@ -56,6 +65,8 @@ pub(crate) fn transcription_gateway(driver: &str) -> Option<Arc<dyn crate::trans
         "gemini" => Some(Arc::new(crate::gateway::gemini::GeminiGateway::new())),
         "eleven" => Some(Arc::new(crate::gateway::elevenlabs::ElevenLabsGateway)),
         "mistral" => Some(Arc::new(crate::gateway::mistral::MistralGateway::new())),
+        "groq" => Some(Arc::new(crate::gateway::groq::GroqGateway::new())),
+        "openai-compatible" => Some(Arc::new(crate::gateway::openai_compatible::OpenAiCompatibleGateway::new())),
         _ => None,
     }
 }
@@ -63,6 +74,7 @@ pub(crate) fn transcription_gateway(driver: &str) -> Option<Arc<dyn crate::trans
 pub(crate) fn classification_gateway(driver: &str) -> Option<Arc<dyn crate::classification::ClassificationGateway>> {
     match driver {
         "gemini" => Some(Arc::new(crate::gateway::gemini::GeminiGateway::new())),
+        "openai-compatible" => Some(Arc::new(crate::gateway::openai_compatible::OpenAiCompatibleClassificationGateway)),
         _ => None,
     }
 }
@@ -70,6 +82,7 @@ pub(crate) fn classification_gateway(driver: &str) -> Option<Arc<dyn crate::clas
 pub(crate) fn file_gateway(driver: &str) -> Option<Arc<dyn crate::files::FileGateway>> {
     match driver {
         "gemini" => Some(Arc::new(crate::gateway::gemini::GeminiGateway::new())),
+        "azure" => Some(Arc::new(crate::gateway::azure::AzureOpenAiGateway::new())),
         _ => None,
     }
 }
@@ -77,6 +90,7 @@ pub(crate) fn file_gateway(driver: &str) -> Option<Arc<dyn crate::files::FileGat
 pub(crate) fn store_gateway(driver: &str) -> Option<Arc<dyn crate::stores::StoreGateway>> {
     match driver {
         "gemini" => Some(Arc::new(crate::gateway::gemini::GeminiGateway::new())),
+        "azure" => Some(Arc::new(crate::gateway::azure::AzureOpenAiGateway::new())),
         _ => None,
     }
 }
