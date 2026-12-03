@@ -7,7 +7,7 @@ use std::time::Instant;
 
 use indexmap::IndexMap;
 use laravel::stream::{BoxStream, StreamExt, TryStreamExt, try_stream};
-use serde_json::Value;
+use serde_json::{Map, Value};
 
 use super::{StepContext, StepRequest, StepResponse, TextGateway, TextGenerationOptions};
 use crate::events::{RunContext, elapsed_ms};
@@ -20,6 +20,10 @@ use crate::streaming::events::{self, event_id, now};
 use crate::streaming::{StepItem, StreamEvent};
 use crate::tool::{Tool, ToolRequest};
 use crate::Error;
+use crate::approvals::{Approval, PendingApproval};
+
+pub use super::approvals::{ApprovalRecorder, Resume};
+use super::approvals::resume_from_approval;
 
 const DEFAULT_MAX_STEPS: u32 = 25;
 
@@ -182,13 +186,29 @@ impl TextGenerationLoop {
     }
 
     pub async fn generate(&self, input: LoopInput) -> Result<TextResponse, Error> {
+        self.generate_resuming(input, None).await
+    }
+
+    /// [`Self::generate`], first resuming a run paused for tool approvals when `resume` is given.
+    pub async fn generate_resuming(&self, input: LoopInput, resume: Option<Resume>) -> Result<TextResponse, Error> {
         let LoopInput { provider, model, instructions, messages, tools, schema, options, timeout, context } = input;
         let max_steps = resolve_max_steps(options.as_ref(), &tools);
         let repairs = options.as_ref().and_then(|o| o.agent.as_ref()).is_some_and(|a| a.repair_tool_calls());
         let middleware = middleware_for(options.as_ref());
 
-        let mut all_messages = settle_abandoned_tool_calls(messages);
-        let mut new_messages: Vec<Message> = Vec::new();
+        let (mut all_messages, mut new_messages) = match resume {
+            Some(resume) => {
+                let resumption = resume_from_approval(resume.decisions, messages, &tools, resume.validated, context.as_ref()).await?;
+                if let Some(recorder) = resume.recorder {
+                    recorder(resumption.results.clone()).await?;
+                }
+                if !resumption.should_continue {
+                    return Ok(TextResponse::new("", TextUsage::default(), Meta::new(provider.name(), &model)).with_messages(resumption.new_messages));
+                }
+                (resumption.messages, resumption.new_messages)
+            }
+            None => (settle_abandoned_tool_calls(messages), Vec::new()),
+        };
         let mut state = RunState { max_steps: max_steps as usize, steps: Vec::new(), usage: TextUsage::default() };
         let mut last: Option<StepResponse> = None;
         let mut continuation_token: Option<String> = None;
@@ -242,7 +262,8 @@ impl TextGenerationLoop {
             report_step_completed(context.as_ref(), attempt.as_ref(), &result).await?;
             state.usage = state.usage.add(&result.usage);
 
-            let tool_results = step_tool_results(&result, &prepared.tools, prepared.is_final_step, repairs, context.as_ref()).await?;
+            let (tool_results, pending_approvals) =
+                step_tool_results(&result, &prepared.tools, prepared.is_final_step, repairs, context.as_ref()).await?;
             state.steps.last_mut().expect("step recorded").tool_results = tool_results.clone();
 
             let assistant = assistant_message(&result);
@@ -252,6 +273,10 @@ impl TextGenerationLoop {
                 let message = Message::ToolResult(ToolResultMessage { tool_results: tool_results.clone() });
                 all_messages.push(message.clone());
                 new_messages.push(message);
+            }
+
+            if !pending_approvals.is_empty() {
+                return Ok(build_final_response(state.steps, new_messages, result).with_pending_approvals(pending_approvals));
             }
 
             let finish_reason = result.finish_reason;
@@ -273,6 +298,11 @@ impl TextGenerationLoop {
     /// PHP's `TextGenerationLoop::stream()`: the same loop, yielding each step's events as
     /// they arrive and a final `StreamEnd`.
     pub fn stream(&self, invocation_id: String, input: LoopInput) -> BoxStream<'static, Result<StreamEvent, Error>> {
+        self.stream_resuming(invocation_id, input, None)
+    }
+
+    /// [`Self::stream`], first resuming a run paused for tool approvals when `resume` is given.
+    pub fn stream_resuming(&self, invocation_id: String, input: LoopInput, resume: Option<Resume>) -> BoxStream<'static, Result<StreamEvent, Error>> {
         let gateway = self.gateway.clone();
         try_stream! {
             let LoopInput { provider, model, instructions, messages, tools, schema, options, timeout, context } = input;
@@ -280,7 +310,41 @@ impl TextGenerationLoop {
             let repairs = options.as_ref().and_then(|o| o.agent.as_ref()).is_some_and(|a| a.repair_tool_calls());
             let middleware = middleware_for(options.as_ref());
 
-            let mut all_messages = settle_abandoned_tool_calls(messages);
+            let mut all_messages = match resume {
+                Some(resume) => {
+                    let resumption = resume_from_approval(resume.decisions, messages, &tools, resume.validated, context.as_ref()).await?;
+                    if let Some(recorder) = resume.recorder {
+                        recorder(resumption.results.clone()).await?;
+                    }
+                    for tool_result in &resumption.results {
+                        yield events::ToolResult {
+                            id: event_id(),
+                            invocation_id: Some(invocation_id.clone()),
+                            tool_result: tool_result.clone(),
+                            successful: tool_result.successful(),
+                            error: tool_result.error().map(str::to_string),
+                            denied: tool_result.denied,
+                            preliminary: false,
+                            timestamp: now(),
+                        }
+                        .into();
+                    }
+                    if !resumption.should_continue {
+                        yield events::StreamEnd {
+                            id: event_id(),
+                            invocation_id: Some(invocation_id.clone()),
+                            reason: FinishReason::Stop.as_str().to_string(),
+                            usage: TextUsage::default(),
+                            steps: Vec::new(),
+                            timestamp: now(),
+                        }
+                        .into();
+                        return;
+                    }
+                    resumption.messages
+                }
+                None => settle_abandoned_tool_calls(messages),
+            };
             let mut state = RunState { max_steps: max_steps as usize, steps: Vec::new(), usage: TextUsage::default() };
             let mut final_reason: Option<FinishReason> = None;
             let mut continuation_token: Option<String> = None;
@@ -404,7 +468,8 @@ impl TextGenerationLoop {
                 state.usage = state.usage.add(&result.usage);
                 final_reason = Some(result.finish_reason);
 
-                let tool_results = step_tool_results(&result, &prepared.tools, prepared.is_final_step, repairs, context.as_ref()).await?;
+                let (tool_results, pending_approvals) =
+                    step_tool_results(&result, &prepared.tools, prepared.is_final_step, repairs, context.as_ref()).await?;
                 state.steps.last_mut().expect("step recorded").tool_results = tool_results.clone();
 
                 for tool_result in &tool_results {
@@ -424,6 +489,18 @@ impl TextGenerationLoop {
                 all_messages.push(assistant_message(&result));
                 if !tool_results.is_empty() {
                     all_messages.push(Message::ToolResult(ToolResultMessage { tool_results: tool_results.clone() }));
+                }
+
+                if !pending_approvals.is_empty() {
+                    yield events::ToolApprovalRequest {
+                        id: event_id(),
+                        invocation_id: Some(invocation_id.clone()),
+                        pending_approvals,
+                        steps: state.steps.clone(),
+                        timestamp: now(),
+                    }
+                    .into();
+                    break;
                 }
 
                 if tool_results.is_empty() && result.finish_reason != FinishReason::Continue {
@@ -503,21 +580,53 @@ fn events_for(invocation_id: &str, provider: &str, model: &str, response: &StepR
 }
 
 /// Run the tools a step called, unless it ended for another reason.
+/// The results to continue with, and the calls that wait for approval and so pause the run.
 async fn step_tool_results(
     result: &StepResponse,
     tools: &[Arc<dyn Tool>],
     is_final_step: bool,
     repairs: bool,
     context: Option<&RunContext>,
-) -> Result<Vec<ToolResult>, Error> {
-    if result.finish_reason != FinishReason::ToolCalls || result.tool_calls.is_empty() {
-        return Ok(Vec::new());
+) -> Result<(Vec<ToolResult>, Vec<PendingApproval>), Error> {
+    if !result.pending_approvals.is_empty() {
+        return Ok((Vec::new(), result.pending_approvals.clone()));
     }
+    if result.finish_reason != FinishReason::ToolCalls || result.tool_calls.is_empty() {
+        return Ok((Vec::new(), Vec::new()));
+    }
+    let (resolved, pending) = resolve_tool_calls(&result.tool_calls, tools, is_final_step, repairs)?;
     let mut results = Vec::new();
-    for call in &result.tool_calls {
+    for call in resolved {
         results.push(tool_result_for(call, tools, is_final_step, repairs, context).await?);
     }
-    Ok(results)
+    Ok((results, pending))
+}
+
+/// PHP's `resolveToolCalls()`: the calls to run now, and the approvals the others wait for.
+fn resolve_tool_calls<'a>(
+    calls: &'a [ToolCall],
+    tools: &[Arc<dyn Tool>],
+    is_final_step: bool,
+    repairs: bool,
+) -> Result<(Vec<&'a ToolCall>, Vec<PendingApproval>), Error> {
+    let mut resolved = Vec::new();
+    let mut pending = Vec::new();
+    for call in calls {
+        let tool = find_tool(&call.name, tools);
+        if let Some(approval) = tool.as_ref().and_then(|tool| approval_for_call(tool.as_ref(), call)) {
+            pending.push(PendingApproval { id: call.id.clone(), tool: call.name.clone(), arguments: call.arguments.clone(), reason: approval.reason });
+            continue;
+        }
+        if tool.is_none() && !is_final_step && !repairs {
+            return Err(Error::NoSuchTool(call.name.clone()));
+        }
+        resolved.push(call);
+    }
+    Ok((resolved, pending))
+}
+
+fn approval_for_call(tool: &dyn Tool, call: &ToolCall) -> Option<Approval> {
+    crate::tool::approval_for(tool, &ToolRequest::new(call.arguments.clone()).with_ids(Some(call.id.clone()), None))
 }
 
 fn assistant_message(result: &StepResponse) -> Message {
@@ -566,6 +675,18 @@ async fn tool_result_for(
     if is_final_step {
         return Ok(failed(call, "The agent reached its maximum number of steps without running this tool call.".into()));
     }
+    execute_tool(call, tool, &call.arguments, context).await
+}
+
+/// Run `tool` for `call` with `arguments`, reporting its events. A tool error becomes a failed
+/// result for the model; an error from an event listener fails the run.
+async fn execute_tool(
+    call: &ToolCall,
+    tool: &Arc<dyn Tool>,
+    arguments: &Map<String, Value>,
+    context: Option<&RunContext>,
+) -> Result<ToolResult, Error> {
+    let call = &ToolCall { arguments: arguments.clone(), ..call.clone() };
     let tool_invocation_id = crate::support::uuid();
     if let Some(context) = context {
         context.invoking_tool(tool, &call.arguments, &tool_invocation_id).await?;
@@ -656,41 +777,15 @@ fn build_final_response(steps: Vec<Step>, new_messages: Vec<Message>, last: Step
 
 /// Tool calls left without results (an approval abandoned mid-conversation) get denied placeholders.
 pub(crate) fn settle_abandoned_tool_calls(messages: Vec<Message>) -> Vec<Message> {
-    let resolved: Vec<String> = messages
-        .iter()
-        .filter_map(|m| match m {
-            Message::ToolResult(r) => Some(r.tool_results.iter().map(|t| t.id.clone()).collect::<Vec<_>>()),
-            _ => None,
-        })
-        .flatten()
-        .collect();
-    let mut output = Vec::with_capacity(messages.len());
-    let mut iter = messages.into_iter().peekable();
-    while let Some(message) = iter.next() {
-        let dangling: Vec<ToolCall> = match &message {
-            Message::Assistant(a) => a.tool_calls.iter().filter(|c| !resolved.contains(&c.id)).cloned().collect(),
-            _ => Vec::new(),
-        };
-        output.push(message);
-        if dangling.is_empty() {
-            continue;
-        }
-        let placeholders: Vec<ToolResult> = dangling
-            .iter()
-            .map(|c| ToolResult {
-                denied: true,
-                ..result(c, Value::String("This tool call was not executed because it was not approved before the conversation continued.".into()), false)
-            })
-            .collect();
-        let mut tool_results = match iter.peek() {
-            Some(Message::ToolResult(_)) => match iter.next() {
-                Some(Message::ToolResult(next)) => next.tool_results,
-                _ => unreachable!(),
-            },
-            _ => Vec::new(),
-        };
-        tool_results.extend(placeholders);
-        output.push(Message::ToolResult(ToolResultMessage { tool_results }));
-    }
-    output
+    super::approvals::settle_abandoned_tool_calls(messages, false)
+}
+
+/// Run a tool a person approved on resume.
+pub(crate) async fn run_approved_tool(
+    call: &ToolCall,
+    tool: &Arc<dyn Tool>,
+    arguments: &Map<String, Value>,
+    context: Option<&RunContext>,
+) -> Result<ToolResult, Error> {
+    execute_tool(call, tool, arguments, context).await
 }

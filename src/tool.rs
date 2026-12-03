@@ -1,5 +1,7 @@
 //! The tool contract (PHP's `Laravel\Ai\Contracts\Tool` and `Laravel\Ai\Tools\Request`).
 
+use std::sync::Arc;
+
 use serde_json::{Map, Value};
 
 use crate::json_schema::Type;
@@ -29,7 +31,94 @@ pub trait Tool: Send + Sync + 'static {
         None
     }
 
+    /// PHP's `Approvable`: whether calls to this tool may wait for a person's approval. Only
+    /// approvable tools are asked [`Tool::needs_approval`].
+    fn approvable(&self) -> bool {
+        false
+    }
+
+    /// PHP's `needsApproval()`: the approval this call needs, or `None` to run it at once. An
+    /// approvable tool needs approval for every call unless it says otherwise.
+    fn needs_approval(&self, _request: &ToolRequest) -> Option<crate::approvals::Approval> {
+        Some(crate::approvals::Approval::default())
+    }
+
     async fn handle(&self, request: ToolRequest) -> Result<String, ToolError>;
+}
+
+/// PHP's `shouldRequestApproval()`: the approval a call to `tool` needs, if any.
+pub fn approval_for(tool: &dyn Tool, request: &ToolRequest) -> Option<crate::approvals::Approval> {
+    if tool.approvable() { tool.needs_approval(request) } else { None }
+}
+
+/// PHP's `requireApproval()` and `withoutApproval()`, which take precedence over the tool's own
+/// [`Tool::needs_approval`].
+pub trait ToolApprovalExt {
+    /// Ask for approval before every call, with `reason`.
+    fn require_approval(self, reason: Option<&str>) -> Arc<dyn Tool>;
+
+    /// Run every call without asking.
+    fn without_approval(self) -> Arc<dyn Tool>;
+}
+
+impl ToolApprovalExt for Arc<dyn Tool> {
+    fn require_approval(self, reason: Option<&str>) -> Arc<dyn Tool> {
+        Arc::new(ApprovalOverride { tool: self, approval: Some(crate::approvals::Approval::required(reason)) })
+    }
+
+    fn without_approval(self) -> Arc<dyn Tool> {
+        Arc::new(ApprovalOverride { tool: self, approval: None })
+    }
+}
+
+impl<T: Tool> ToolApprovalExt for T {
+    fn require_approval(self, reason: Option<&str>) -> Arc<dyn Tool> {
+        (Arc::new(self) as Arc<dyn Tool>).require_approval(reason)
+    }
+
+    fn without_approval(self) -> Arc<dyn Tool> {
+        (Arc::new(self) as Arc<dyn Tool>).without_approval()
+    }
+}
+
+struct ApprovalOverride {
+    tool: Arc<dyn Tool>,
+    approval: Option<crate::approvals::Approval>,
+}
+
+#[async_trait::async_trait]
+impl Tool for ApprovalOverride {
+    fn name(&self) -> String {
+        self.tool.name()
+    }
+
+    fn description(&self) -> String {
+        self.tool.description()
+    }
+
+    fn schema(&self) -> Vec<(String, Type)> {
+        self.tool.schema()
+    }
+
+    fn strict(&self) -> bool {
+        self.tool.strict()
+    }
+
+    fn provider_tool(&self) -> Option<crate::provider_tools::ProviderTool<'_>> {
+        self.tool.provider_tool()
+    }
+
+    fn approvable(&self) -> bool {
+        self.tool.approvable()
+    }
+
+    fn needs_approval(&self, _request: &ToolRequest) -> Option<crate::approvals::Approval> {
+        self.approval.clone()
+    }
+
+    async fn handle(&self, request: ToolRequest) -> Result<String, ToolError> {
+        self.tool.handle(request).await
+    }
 }
 
 /// Raised from a tool's `handle`; its message is reported back to the model.
@@ -102,7 +191,7 @@ impl std::ops::Index<&str> for ToolRequest {
 /// PHP's `Laravel\Ai\Tools\AgentTool`: offers an agent to another agent as a tool. The parent
 /// passes a `task`, and the sub-agent's reply text is the tool result.
 pub struct AgentTool {
-    agent: std::sync::Arc<dyn crate::Agent>,
+    agent: Arc<dyn crate::Agent>,
 }
 
 impl AgentTool {
@@ -143,6 +232,14 @@ impl Tool for AgentTool {
     fn schema(&self) -> Vec<(String, Type)> {
         use crate::json_schema::JsonSchema;
         vec![("task".into(), JsonSchema::string().description("The task to delegate to this agent.").required())]
+    }
+
+    fn approvable(&self) -> bool {
+        true
+    }
+
+    fn needs_approval(&self, _request: &ToolRequest) -> Option<crate::approvals::Approval> {
+        None
     }
 
     async fn handle(&self, request: ToolRequest) -> Result<String, ToolError> {

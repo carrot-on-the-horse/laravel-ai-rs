@@ -7,7 +7,7 @@ use laravel_ai_rs::json_schema::{JsonSchema, Type};
 use laravel_ai_rs::{Agent, Lab, Tool, ToolChoice};
 use serde_json::{Map, Value, json};
 
-use super::tools::{FixedNumberGenerator, NamedTool, RandomNumberGenerator};
+use super::tools::{ApprovableNumberGenerator, FixedNumberGenerator, NamedTool, RandomNumberGenerator};
 
 fn options(value: Value) -> Option<Map<String, Value>> {
     value.as_object().cloned()
@@ -550,5 +550,43 @@ impl Agent for RememberingToolUsingAgent {
 
     fn conversation(&self) -> Option<&laravel_ai_rs::conversations::Conversation> {
         Some(&self.conversation)
+    }
+}
+
+/// tests/Fixtures/Agents/ConversationalAgent.php
+pub struct ConversationalAgent;
+
+impl Agent for ConversationalAgent {
+    fn instructions(&self) -> String {
+        "You are a helpful assistant that responds extremely concisely to all queries.".into()
+    }
+
+    fn conversational(&self) -> bool {
+        true
+    }
+
+    fn messages(&self) -> Vec<laravel_ai_rs::messages::Message> {
+        vec![laravel_ai_rs::messages::Message::user("My name is Taylor Otwell")]
+    }
+}
+
+/// tests/Fixtures/Agents/RememberingApprovableAgent.php
+#[derive(Default)]
+#[allow(dead_code)]
+pub struct RememberingApprovableAgent {
+    pub conversation: laravel_ai_rs::conversations::Conversation,
+}
+
+impl Agent for RememberingApprovableAgent {
+    fn instructions(&self) -> String {
+        "You are a helpful assistant that always uses the available tool to generate a number.".into()
+    }
+
+    fn conversation(&self) -> Option<&laravel_ai_rs::conversations::Conversation> {
+        Some(&self.conversation)
+    }
+
+    fn tools(&self) -> Vec<Arc<dyn Tool>> {
+        vec![Arc::new(ApprovableNumberGenerator)]
     }
 }

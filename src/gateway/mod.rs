@@ -17,6 +17,7 @@ pub mod openai;
 pub mod openai_compatible;
 pub mod options;
 mod structured;
+pub mod approvals;
 pub mod text_loop;
 pub mod xai;
 pub mod azure;

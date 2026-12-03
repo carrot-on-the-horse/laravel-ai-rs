@@ -96,6 +96,11 @@ pub trait Agent: Send + Sync + 'static {
         None
     }
 
+    /// Whether a paused run can be resumed from this agent's history (PHP's `Conversational`).
+    fn conversational(&self) -> bool {
+        self.conversation().is_some()
+    }
+
     /// `Conversational::messages()`: prior conversation to send before the prompt.
     fn messages(&self) -> Vec<Message> {
         Vec::new()
@@ -253,6 +258,9 @@ impl<A: Agent> Agent for Configured<A> {
     }
     fn conversation(&self) -> Option<&crate::conversations::Conversation> {
         self.inner.conversation()
+    }
+    fn conversational(&self) -> bool {
+        self.inner.conversational()
     }
     fn messages(&self) -> Vec<Message> {
         self.inner.messages()

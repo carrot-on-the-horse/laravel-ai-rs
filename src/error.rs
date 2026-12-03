@@ -50,11 +50,29 @@ pub enum Error {
     /// calls, with the approvals that actually are pending. It renders as a `409`.
     #[error("{message}")]
     ApprovalMismatch { message: String, pending: Vec<crate::approvals::PendingApproval> },
+    /// A run paused for tool approval, but the agent keeps no history to resume it from.
+    #[error("Tool approval requires a conversational agent so pending tool calls can be resumed from history.")]
+    ApprovalNotResumable,
 }
 
 impl From<laravel::Error> for Error {
     fn from(error: laravel::Error) -> Self {
         Error::Laravel(error)
+    }
+}
+
+/// PHP's `ApprovalMismatchException::render()`: a `409` carrying the approvals that are pending.
+/// Other errors render as a plain `500` without their details.
+impl laravel::http::IntoResponse for Error {
+    fn into_response(self) -> laravel::http::Response {
+        use laravel::http::{Json, StatusCode};
+        match self {
+            Error::ApprovalMismatch { message, pending } => {
+                let approvals: Vec<serde_json::Value> = pending.iter().map(crate::approvals::PendingApproval::to_value).collect();
+                (StatusCode::CONFLICT, Json(serde_json::json!({"message": message, "approvals": approvals}))).into_response()
+            }
+            _ => (StatusCode::INTERNAL_SERVER_ERROR, Json(serde_json::json!({"message": "Server Error"}))).into_response(),
+        }
     }
 }
 

@@ -169,6 +169,24 @@ pub struct ToolFailed {
     pub time: f64,
 }
 
+/// `ToolApprovalRequested`: a run paused because tool calls wait for a person's decision.
+pub struct ToolApprovalRequested {
+    pub invocation_id: String,
+    pub agent: Arc<dyn Agent>,
+    pub pending_approvals: Vec<crate::approvals::PendingApproval>,
+    pub conversation_id: Option<String>,
+    pub participant: Option<crate::conversations::Participant>,
+}
+
+/// `ToolApprovalResolved`: a paused run resumed with decisions for its tool calls.
+pub struct ToolApprovalResolved {
+    pub invocation_id: String,
+    pub agent: Arc<dyn Agent>,
+    pub tool_results: Vec<crate::responses::data::ToolResult>,
+    pub conversation_id: Option<String>,
+    pub participant: Option<crate::conversations::Participant>,
+}
+
 /// PHP's `RunContext`: who a loop runs for, so it can report its steps and tool calls.
 #[derive(Clone)]
 pub struct RunContext {

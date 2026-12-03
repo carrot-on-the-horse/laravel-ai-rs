@@ -164,3 +164,68 @@ impl Tool for NullableParamTool {
         Ok("ok".into())
     }
 }
+
+thread_local! {
+    static APPROVABLE_INVOCATIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    static APPROVAL_CHECKS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// tests/Fixtures/Tools/ApprovableNumberGenerator.php. PHP's static counters are per thread here,
+/// so parallel tests don't see each other's calls.
+#[derive(Default)]
+pub struct ApprovableNumberGenerator;
+
+impl ApprovableNumberGenerator {
+    pub fn invocations() -> usize {
+        APPROVABLE_INVOCATIONS.with(std::cell::Cell::get)
+    }
+
+    pub fn approval_checks() -> usize {
+        APPROVAL_CHECKS.with(std::cell::Cell::get)
+    }
+
+    pub fn reset() {
+        APPROVABLE_INVOCATIONS.with(|c| c.set(0));
+        APPROVAL_CHECKS.with(|c| c.set(0));
+    }
+}
+
+#[async_trait::async_trait]
+impl Tool for ApprovableNumberGenerator {
+    fn description(&self) -> String {
+        "Generates a number, but requires human approval first.".into()
+    }
+
+    fn approvable(&self) -> bool {
+        true
+    }
+
+    fn needs_approval(&self, _request: &ToolRequest) -> Option<laravel_ai_rs::approvals::Approval> {
+        APPROVAL_CHECKS.with(|c| c.set(c.get() + 1));
+        Some(Default::default())
+    }
+
+    async fn handle(&self, _request: ToolRequest) -> Result<String, ToolError> {
+        APPROVABLE_INVOCATIONS.with(|c| c.set(c.get() + 1));
+        Ok("72019".into())
+    }
+}
+
+/// tests/Fixtures/Tools/ThrowingApprovableGenerator.php
+#[derive(Default)]
+pub struct ThrowingApprovableGenerator;
+
+#[async_trait::async_trait]
+impl Tool for ThrowingApprovableGenerator {
+    fn description(&self) -> String {
+        "Generates a number, but requires human approval first and always fails.".into()
+    }
+
+    fn approvable(&self) -> bool {
+        true
+    }
+
+    async fn handle(&self, _request: ToolRequest) -> Result<String, ToolError> {
+        Err(ToolError::new("Forced to throw exception."))
+    }
+}

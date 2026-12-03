@@ -10,6 +10,8 @@ use laravel::stream::{BoxStream, StreamExt, try_stream};
 use crate::agent::{Agent, ProviderSelection};
 use crate::files::Attachment;
 use crate::gateway::fake::{FakeResponses, FakeTextGateway};
+use crate::approvals::Decisions;
+use crate::gateway::approvals::{ApprovalRecorder, Resume, paused_for_approval, validate_approval};
 use crate::gateway::text_loop::{LoopInput, TextGenerationLoop};
 use crate::gateway::TextGenerationOptions;
 use crate::manager::AiManager;
@@ -25,13 +27,15 @@ use crate::Error;
 /// Methods every [`Agent`] gets: `prompt`, and `fake` with its assertions.
 pub trait Promptable: Agent + Sized {
     /// Prompt the agent. Await the returned builder to send it.
-    fn prompt(self, prompt: impl Into<String>) -> PendingAgentPrompt {
-        PendingAgentPrompt::new(Arc::new(self), prompt.into())
+    ///
+    /// Pass [`Decisions`] instead of text to resume a run paused for tool approvals.
+    fn prompt(self, prompt: impl Into<PromptInput>) -> PendingAgentPrompt {
+        PendingAgentPrompt::from_input(Arc::new(self), prompt.into())
     }
 
     /// Stream the agent's response. Await the returned builder to start the stream.
-    fn stream(self, prompt: impl Into<String>) -> PendingAgentStream {
-        PendingAgentStream(PendingAgentPrompt::new(Arc::new(self), prompt.into()))
+    fn stream(self, prompt: impl Into<PromptInput>) -> PendingAgentStream {
+        PendingAgentStream(PendingAgentPrompt::from_input(Arc::new(self), prompt.into()))
     }
 
     /// Fake every prompt to this agent type in the running application.
@@ -45,6 +49,45 @@ pub trait Promptable: Agent + Sized {
 
 impl<A: Agent + Sized> Promptable for A {}
 
+/// What an agent is prompted with: text, a user message with attachments, or the decisions
+/// that resume a run paused for tool approvals.
+#[derive(Debug, Clone)]
+pub enum PromptInput {
+    Text(String),
+    Message(UserMessage),
+    Decisions(Decisions),
+}
+
+impl From<&str> for PromptInput {
+    fn from(text: &str) -> Self {
+        PromptInput::Text(text.to_string())
+    }
+}
+
+impl From<String> for PromptInput {
+    fn from(text: String) -> Self {
+        PromptInput::Text(text)
+    }
+}
+
+impl From<&String> for PromptInput {
+    fn from(text: &String) -> Self {
+        PromptInput::Text(text.clone())
+    }
+}
+
+impl From<UserMessage> for PromptInput {
+    fn from(message: UserMessage) -> Self {
+        PromptInput::Message(message)
+    }
+}
+
+impl From<Decisions> for PromptInput {
+    fn from(decisions: Decisions) -> Self {
+        PromptInput::Decisions(decisions)
+    }
+}
+
 /// A prompt waiting to be sent: set the provider, model, timeout or attachments, then `.await` it.
 #[must_use = "a prompt does nothing until it is awaited"]
 pub struct PendingAgentPrompt {
@@ -54,11 +97,20 @@ pub struct PendingAgentPrompt {
     provider: Option<ProviderSelection>,
     model: Option<String>,
     timeout: Option<u64>,
+    decisions: Option<Decisions>,
 }
 
 impl PendingAgentPrompt {
     pub fn new(agent: Arc<dyn Agent>, prompt: String) -> Self {
-        Self { agent, prompt, attachments: Vec::new(), provider: None, model: None, timeout: None }
+        Self { agent, prompt, attachments: Vec::new(), provider: None, model: None, timeout: None, decisions: None }
+    }
+
+    pub fn from_input(agent: Arc<dyn Agent>, input: PromptInput) -> Self {
+        match input {
+            PromptInput::Text(text) => Self::new(agent, text),
+            PromptInput::Message(message) => Self { attachments: message.attachments, ..Self::new(agent, message.content) },
+            PromptInput::Decisions(decisions) => Self { decisions: Some(decisions), ..Self::new(agent, String::new()) },
+        }
     }
 
     pub fn provider(mut self, provider: impl Into<ProviderSelection>) -> Self {
@@ -92,11 +144,13 @@ impl PendingAgentPrompt {
             let prompt = self.agent_prompt(&manager, &name, model, &invocation_id)?;
             let will_retry = index + 1 < attempts;
             let (provider, model) = (prompt.provider.clone(), prompt.model.clone());
-            match run_prompt(&manager, prompt.clone(), will_retry).await {
+            let resolved = ResolvedApprovals::default();
+            match run_prompt(&manager, prompt.clone(), will_retry, resolved.clone()).await {
                 Ok(mut response) => {
                     if let Some(remembering) = &remembering {
                         remembering.finish(&prompt, &mut response).await?;
                     }
+                    dispatch_approval_events(&prompt, &response, &resolved).await?;
                     return Ok(response);
                 }
                 Err(error) if error.is_failoverable() && will_retry => {
@@ -122,11 +176,15 @@ impl PendingAgentPrompt {
             Some(ProviderSelection::Failover(_)) => None,
             _ => self.agent.model(),
         });
-        let providers = match selection {
+        let mut providers = match selection {
             None => vec![(manager.config().default.clone(), model)],
             Some(ProviderSelection::One(name)) => vec![(name, model)],
             Some(ProviderSelection::Failover(list)) => list,
         };
+        // A resume may not fail over, or another provider would run the approved tools again...
+        if self.decisions.is_some() {
+            providers.truncate(1);
+        }
         if providers.is_empty() {
             return Err(Error::Runtime("No AI providers were configured.".into()));
         }
@@ -160,7 +218,7 @@ impl PendingAgentPrompt {
             invocation_id: invocation_id.to_string(),
             parent_invocation_id,
             parent_tool_invocation_id,
-            approval_decisions: None,
+            approval_decisions: self.decisions.clone(),
         })
     }
 }
@@ -212,6 +270,19 @@ impl PendingAgentStream {
         let remembering = Remembering::begin(&pending.agent).await?;
         let conversation_id = remembering.as_ref().and_then(Remembering::conversation_id);
         let streamed_invocation_id = invocation_id.clone();
+        // Mismatched decisions fail before the stream begins...
+        let validated = match &prompts[0].approval_decisions {
+            Some(decisions) => {
+                let messages = prompt_messages(&prompts[0]);
+                let tools = prompts[0].agent.tools();
+                if resumes_approval(&manager, &prompts[0], &messages, &tools) {
+                    Some(validate_approval(decisions, &messages, &tools)?)
+                } else {
+                    None
+                }
+            }
+            None => None,
+        };
 
         let events = try_stream! {
             let attempts = prompts.len();
@@ -219,7 +290,8 @@ impl PendingAgentStream {
                 use crate::events::{AgentFailed, AgentFailedOver, AgentStreamed, StreamingAgent, dispatch};
 
                 dispatch(StreamingAgent { invocation_id: prompt.invocation_id.clone(), prompt: prompt.clone() }).await?;
-                let mut events = stream_prompt(&manager, prompt.clone());
+                let resolved = ResolvedApprovals::default();
+                let mut events = stream_prompt(&manager, prompt.clone(), validated.clone(), resolved.clone());
                 let mut yielded = false;
                 let mut failed_over = false;
                 let mut text = String::new();
@@ -231,9 +303,7 @@ impl PendingAgentStream {
                             if let StreamEvent::TextDelta(delta) = &event {
                                 text.push_str(&delta.delta);
                             }
-                            if remembering.is_some() {
-                                collected.push(event.clone());
-                            }
+                            collected.push(event.clone());
                             yield event;
                         }
                         // Fail over only while nothing has reached the consumer...
@@ -256,11 +326,15 @@ impl PendingAgentStream {
                     }
                 }
                 if !failed_over {
+                    let meta = Meta::new(prompt.provider.name(), prompt.model.clone());
+                    let mut streamed = StreamedAgentResponse::new(streamed_invocation_id.clone(), collected, meta);
+                    if streamed.response.has_pending_approvals() && !prompt.agent.conversational() {
+                        Err(Error::ApprovalNotResumable)?;
+                    }
                     if let Some(remembering) = &remembering {
-                        let meta = Meta::new(prompt.provider.name(), prompt.model.clone());
-                        let mut streamed = StreamedAgentResponse::new(streamed_invocation_id.clone(), collected, meta);
                         remembering.finish(&prompt, &mut streamed.response).await?;
                     }
+                    dispatch_approval_events(&prompt, &streamed.response, &resolved).await?;
                     dispatch(AgentStreamed { invocation_id: prompt.invocation_id.clone(), prompt, text }).await?;
                     break;
                 }
@@ -284,11 +358,29 @@ impl IntoFuture for PendingAgentStream {
 
 fn prompt_messages(prompt: &AgentPrompt) -> Vec<Message> {
     // A remembering agent sends its stored conversation instead (PHP's trait overrides `messages()`)...
-    let mut messages: Vec<Message> = match prompt.agent.conversation() {
+    let history = match prompt.agent.conversation() {
         Some(conversation) => conversation.history(),
         None => prompt.agent.messages(),
     };
-    messages.push(Message::User(UserMessage { content: prompt.prompt.clone(), attachments: prompt.attachments.clone() }));
+    // Replay blocks only make sense to the provider that made them...
+    let mut messages: Vec<Message> = history
+        .into_iter()
+        .map(|message| match message {
+            Message::Assistant(mut assistant)
+                if !assistant.replay_blocks.is_empty()
+                    && assistant.replay_blocks_provider.as_deref().is_some_and(|p| p != prompt.provider.name()) =>
+            {
+                assistant.replay_blocks.clear();
+                assistant.replay_blocks_provider = None;
+                Message::Assistant(assistant)
+            }
+            message => message,
+        })
+        .collect();
+    // A resume answers the paused turn, so it adds no user message...
+    if !prompt.has_approval_decisions() {
+        messages.push(Message::User(UserMessage { content: prompt.prompt.clone(), attachments: prompt.attachments.clone() }));
+    }
     messages
 }
 
@@ -297,12 +389,21 @@ fn run_context(prompt: &AgentPrompt) -> crate::events::RunContext {
 }
 
 /// PHP's `StreamsText::stream()` for one provider.
-fn stream_prompt(manager: &AiManager, prompt: AgentPrompt) -> BoxStream<'static, Result<StreamEvent, Error>> {
+fn stream_prompt(
+    manager: &AiManager,
+    prompt: AgentPrompt,
+    validated: Option<Vec<crate::gateway::approvals::PendingCall>>,
+    resolved: ResolvedApprovals,
+) -> BoxStream<'static, Result<StreamEvent, Error>> {
     if manager.has_fake_gateway_for(prompt.agent.agent_type_id()) {
         manager.record_prompt(prompt.clone());
     }
     let agent = prompt.agent.clone();
-    TextGenerationLoop::new(prompt.provider.gateway()).stream(
+    let resume = resume_for(manager, &prompt, &prompt_messages(&prompt), &agent.tools(), resolved).map(|mut resume| {
+        resume.validated = validated;
+        resume
+    });
+    TextGenerationLoop::new(prompt.provider.gateway()).stream_resuming(
         prompt.invocation_id.clone(),
         LoopInput {
             provider: prompt.provider.clone(),
@@ -315,12 +416,13 @@ fn stream_prompt(manager: &AiManager, prompt: AgentPrompt) -> BoxStream<'static,
             timeout: Some(prompt.timeout),
             context: Some(run_context(&prompt)),
         },
+        resume,
     )
 }
 
 /// PHP's `GeneratesText::prompt()`, with its events: `PromptingAgent`, then `AgentPrompted`,
 /// or `AgentFailed` unless another provider will be tried.
-async fn run_prompt(manager: &AiManager, prompt: AgentPrompt, will_retry: bool) -> Result<AgentResponse, Error> {
+async fn run_prompt(manager: &AiManager, prompt: AgentPrompt, will_retry: bool, resolved: ResolvedApprovals) -> Result<AgentResponse, Error> {
     use crate::events::{AgentFailed, AgentPrompted, PromptingAgent, dispatch};
 
     if manager.has_fake_gateway_for(prompt.agent.agent_type_id()) {
@@ -329,7 +431,7 @@ async fn run_prompt(manager: &AiManager, prompt: AgentPrompt, will_retry: bool) 
     let invocation_id = prompt.invocation_id.clone();
     let result = async {
         dispatch(PromptingAgent { invocation_id: invocation_id.clone(), prompt: prompt.clone() }).await?;
-        generate_prompt(prompt.clone()).await
+        generate_prompt(manager, prompt.clone(), resolved).await
     }
     .await;
     match result {
@@ -346,14 +448,16 @@ async fn run_prompt(manager: &AiManager, prompt: AgentPrompt, will_retry: bool) 
     }
 }
 
-async fn generate_prompt(prompt: AgentPrompt) -> Result<AgentResponse, Error> {
+async fn generate_prompt(manager: &AiManager, prompt: AgentPrompt, resolved: ResolvedApprovals) -> Result<AgentResponse, Error> {
     let agent = prompt.agent.clone();
     let messages = prompt_messages(&prompt);
     let schema = agent.schema();
     let has_schema = schema.as_ref().is_some_and(|properties| !properties.is_empty());
+    let tools = agent.tools();
+    let resume = resume_for(manager, &prompt, &messages, &tools, resolved);
 
     let response = TextGenerationLoop::new(prompt.provider.gateway())
-        .generate(LoopInput {
+        .generate_resuming(LoopInput {
             provider: prompt.provider.clone(),
             model: prompt.model.clone(),
             instructions: Some(agent.instructions()),
@@ -363,8 +467,12 @@ async fn generate_prompt(prompt: AgentPrompt) -> Result<AgentResponse, Error> {
             options: Some(TextGenerationOptions::for_agent(agent.clone())),
             timeout: Some(prompt.timeout),
             context: Some(run_context(&prompt)),
-        })
+        }, resume)
         .await?;
+
+    if response.has_pending_approvals() && !agent.conversational() {
+        return Err(Error::ApprovalNotResumable);
+    }
 
     let mut response = response;
     if !has_schema {
@@ -435,4 +543,76 @@ impl<F: Fn(&AgentPrompt) -> bool> PromptMatcher for F {
     fn matches(&self, prompt: &AgentPrompt) -> bool {
         self(prompt)
     }
+}
+
+/// The results of the calls a resume decided, for `ToolApprovalResolved`.
+#[derive(Clone, Default)]
+struct ResolvedApprovals(Arc<std::sync::Mutex<Option<Vec<crate::responses::data::ToolResult>>>>);
+
+impl ResolvedApprovals {
+    fn take(&self) -> Option<Vec<crate::responses::data::ToolResult>> {
+        self.0.lock().unwrap_or_else(|e| e.into_inner()).take()
+    }
+}
+
+/// PHP's `resumesApproval()`: a faked agent resumes like a real one only once it actually
+/// paused; decisions sent to a fake with nothing paused just take its next response.
+fn resumes_approval(manager: &AiManager, prompt: &AgentPrompt, messages: &[Message], tools: &[Arc<dyn crate::Tool>]) -> bool {
+    prompt.has_approval_decisions()
+        && (!manager.has_fake_gateway_for(prompt.agent.agent_type_id()) || paused_for_approval(messages, tools))
+}
+
+/// How the loop resumes `prompt`, recording the decided results on the remembered conversation.
+fn resume_for(
+    manager: &AiManager,
+    prompt: &AgentPrompt,
+    messages: &[Message],
+    tools: &[Arc<dyn crate::Tool>],
+    resolved: ResolvedApprovals,
+) -> Option<Resume> {
+    if !resumes_approval(manager, prompt, messages, tools) {
+        return None;
+    }
+    let conversation_id = prompt.agent.conversation().and_then(crate::conversations::Conversation::current);
+    let recorder: ApprovalRecorder = Arc::new(move |results| {
+        let resolved = resolved.clone();
+        let conversation_id = conversation_id.clone();
+        Box::pin(async move {
+            *resolved.0.lock().unwrap_or_else(|e| e.into_inner()) = Some(results.clone());
+            if let Some(conversation_id) = conversation_id {
+                crate::conversations::store().store_approval_results(&conversation_id, &results).await?;
+            }
+            Ok(())
+        })
+    });
+    let mut resume = Resume::new(prompt.approval_decisions.clone().expect("a resume has decisions"));
+    resume.recorder = Some(recorder);
+    Some(resume)
+}
+
+/// `ToolApprovalRequested` when the run paused, and `ToolApprovalResolved` when it resumed.
+async fn dispatch_approval_events(prompt: &AgentPrompt, response: &AgentResponse, resolved: &ResolvedApprovals) -> Result<(), Error> {
+    use crate::events::{ToolApprovalRequested, ToolApprovalResolved, dispatch};
+
+    if response.has_pending_approvals() {
+        dispatch(ToolApprovalRequested {
+            invocation_id: prompt.invocation_id.clone(),
+            agent: prompt.agent.clone(),
+            pending_approvals: response.pending_approvals.clone(),
+            conversation_id: response.conversation_id.clone(),
+            participant: response.conversation_participant.clone(),
+        })
+        .await?;
+    }
+    if let Some(tool_results) = resolved.take() {
+        dispatch(ToolApprovalResolved {
+            invocation_id: prompt.invocation_id.clone(),
+            agent: prompt.agent.clone(),
+            tool_results,
+            conversation_id: response.conversation_id.clone(),
+            participant: response.conversation_participant.clone(),
+        })
+        .await?;
+    }
+    Ok(())
 }
