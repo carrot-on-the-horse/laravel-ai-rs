@@ -889,6 +889,11 @@ pub async fn invoke_tool(
         }
         None => tool.handle(request).await,
     };
+    // Validation failures are returned to the model so it can correct the arguments and retry...
+    let handled = match handled {
+        Err(error) if error.is_validation() => Ok(error.message().to_string()),
+        other => other,
+    };
     match handled {
         Ok(output) => {
             if let Some(context) = context {
@@ -898,9 +903,9 @@ pub async fn invoke_tool(
         }
         Err(error) => {
             if let Some(context) = context {
-                context.tool_failed(tool, arguments, &error.0, &tool_invocation_id, elapsed_ms(started)).await?;
+                context.tool_failed(tool, arguments, error.message(), &tool_invocation_id, elapsed_ms(started)).await?;
             }
-            Err(Error::ToolExecution(error.0))
+            Err(Error::ToolExecution(error.message().to_string()))
         }
     }
 }

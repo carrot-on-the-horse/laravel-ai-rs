@@ -141,14 +141,46 @@ impl Tool for ApprovalOverride {
     }
 }
 
-/// Raised from a tool's `handle`; its message is reported back to the model.
+/// Raised from a tool's `handle`; its message is reported back to the model. A validation
+/// error (from [`ToolRequest::validate`]) is the tool's result, so the model can correct its
+/// arguments and retry; any other error fails the tool call.
 #[derive(Debug, Clone, thiserror::Error, PartialEq)]
-#[error("{0}")]
-pub struct ToolError(pub String);
+#[error("{message}")]
+pub struct ToolError {
+    message: String,
+    validation: bool,
+}
 
 impl ToolError {
     pub fn new(message: impl Into<String>) -> Self {
-        Self(message.into())
+        Self { message: message.into(), validation: false }
+    }
+
+    /// Arguments that failed validation, described by `message`.
+    pub fn validation(message: impl Into<String>) -> Self {
+        Self { message: message.into(), validation: true }
+    }
+
+    pub fn message(&self) -> &str {
+        &self.message
+    }
+
+    /// Whether the arguments failed validation, which is returned to the model as the result.
+    pub fn is_validation(&self) -> bool {
+        self.validation
+    }
+}
+
+/// PHP's `ValidationException` from a tool: every message, joined by spaces, as the result.
+impl From<laravel::validation::ValidationError> for ToolError {
+    fn from(error: laravel::validation::ValidationError) -> Self {
+        match error {
+            laravel::validation::ValidationError::Invalid(invalid) => {
+                let messages: Vec<&str> = invalid.errors().values().flatten().map(String::as_str).collect();
+                Self::validation(if messages.is_empty() { invalid.to_string() } else { messages.join(" ") })
+            }
+            failed => Self::new(failed.to_string()),
+        }
     }
 }
 
@@ -197,6 +229,29 @@ impl ToolRequest {
 
     pub fn has(&self, key: &str) -> bool {
         self.get(key).is_some_and(|v| !v.is_null())
+    }
+
+    /// PHP's `Request::validate()`: check the arguments against each field's rules, and return
+    /// the arguments the rules name. A failure converts into a [`ToolError`] with `?`, which is
+    /// returned to the model as the tool's result.
+    ///
+    /// ```ignore
+    /// let validated = request.validate([("city", [Rule::required(), Rule::string()])]).await?;
+    /// ```
+    pub async fn validate<M, R: laravel::validation::IntoRules<M>>(
+        &self,
+        rules: impl IntoIterator<Item = (impl Into<String>, R)>,
+    ) -> Result<Map<String, Value>, laravel::validation::ValidationError> {
+        let mut names = Vec::new();
+        let mut all = laravel::validation::Rules::new();
+        for (name, field) in rules {
+            let name = name.into();
+            all = all.field(name.clone(), field);
+            names.push(name);
+        }
+        all.validate(&self.arguments).await?;
+        let named = |key: &String| names.iter().any(|name| name.split('.').next() == Some(key.as_str()));
+        Ok(self.arguments.iter().filter(|(key, _)| named(key)).map(|(k, v)| (k.clone(), v.clone())).collect())
     }
 }
 
