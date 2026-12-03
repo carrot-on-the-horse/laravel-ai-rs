@@ -45,6 +45,14 @@ pub trait Promptable: Agent + Sized {
         let gateway = manager.fake_agent(TypeId::of::<Self>(), FakeTextGateway::new(responses.into()));
         AgentFake { manager, agent: TypeId::of::<Self>(), gateway }
     }
+
+    /// The fake of this agent type, for its assertions, when the type is faked (PHP's static
+    /// `Agent::assertPrompted()` and friends, as on an agent the SDK faked itself).
+    fn faked() -> Option<AgentFake> {
+        let manager = AiManager::current();
+        let gateway = manager.fake_gateway_for(TypeId::of::<Self>())?;
+        Some(AgentFake { manager, agent: TypeId::of::<Self>(), gateway })
+    }
 }
 
 impl<A: Agent + Sized> Promptable for A {}

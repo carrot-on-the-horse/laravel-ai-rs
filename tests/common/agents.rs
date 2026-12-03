@@ -657,3 +657,18 @@ impl Agent for RememberingFailingToolAgent {
         vec![Arc::new(super::tools::SecretCodeGenerator), Arc::new(FixedNumberGenerator { throws_exception: true })]
     }
 }
+
+/// tests/Fixtures/Agents/SupportTitleAgent.php: `#[Model('llama-3.1-8b-instant')]`.
+#[derive(Default)]
+#[allow(dead_code)]
+pub struct SupportTitleAgent;
+
+impl Agent for SupportTitleAgent {
+    fn instructions(&self) -> String {
+        "Title this support thread in 3-6 words, naming the product area first.".into()
+    }
+
+    fn model(&self) -> Option<String> {
+        Some("llama-3.1-8b-instant".into())
+    }
+}

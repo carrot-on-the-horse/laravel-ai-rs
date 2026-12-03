@@ -3,12 +3,12 @@
 
 use std::sync::Arc;
 
-use super::{ConversationTitleAgent, Participant, ParticipantKey, store};
+use super::{Participant, ParticipantKey, store};
 use crate::agent::Agent;
 use crate::messages::UserMessage;
 use crate::prompt::AgentPrompt;
 use crate::responses::AgentResponse;
-use crate::{Error, Promptable};
+use crate::Error;
 
 /// One prompt's conversation bookkeeping.
 pub(crate) struct Remembering {
@@ -125,12 +125,14 @@ async fn generate_title(prompt: &AgentPrompt) -> String {
     if !manager.config().conversations.generate_title {
         return crate::support::str_limit(&prompt.prompt, 50, true);
     }
+    let agent = super::title_agent();
     // A faked conversation must not reach a real provider for its title...
-    let title_agent = std::any::TypeId::of::<ConversationTitleAgent>();
+    let title_agent = agent.agent_type_id();
     if manager.has_fake_gateway_for(prompt.agent.agent_type_id()) && !manager.has_fake_gateway_for(title_agent) {
-        ConversationTitleAgent::fake(());
+        manager.fake_agent(title_agent, crate::gateway::fake::FakeTextGateway::new(().into()));
     }
-    let run = ConversationTitleAgent.prompt(crate::support::str_limit(&prompt.prompt, 500, false)).provider(prompt.provider.name());
+    let run = crate::promptable::PendingAgentPrompt::new(agent, crate::support::str_limit(&prompt.prompt, 500, false))
+        .provider(prompt.provider.name());
     let response = crate::support::within_parent_invocation(prompt.invocation_id.clone(), None, run.into_future()).await;
     match response {
         Ok(response) => crate::support::str_limit(&response.text, 100, false),

@@ -364,6 +364,24 @@ pub async fn migrate(tx: &mut laravel::db::AnyTransaction<'_>) -> laravel::Resul
         .await
 }
 
+/// Makes the agent that titles new conversations.
+pub type TitleAgentFactory = Arc<dyn Fn() -> Arc<dyn Agent> + Send + Sync>;
+
+/// Title new conversations with `A` instead of [`ConversationTitleAgent`] in the running
+/// application (PHP's `app()->bind(ConversationTitleAgent::class, ...)`).
+pub fn use_title_agent<A: Agent + Default + 'static>() {
+    crate::manager::AiManager::current().use_title_agent(Some(Arc::new(|| Arc::new(A::default()) as Arc<dyn Agent>)));
+}
+
+/// The agent that titles a new conversation: the one bound with [`use_title_agent`], else
+/// [`ConversationTitleAgent`].
+pub(crate) fn title_agent() -> Arc<dyn Agent> {
+    match crate::manager::AiManager::current().title_agent() {
+        Some(factory) => factory(),
+        None => Arc::new(ConversationTitleAgent),
+    }
+}
+
 /// PHP's `ConversationTitleAgent`: titles a new conversation from its first message.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct ConversationTitleAgent;

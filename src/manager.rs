@@ -48,6 +48,7 @@ pub struct AiState {
     reranking_fake: Mutex<Option<Arc<FakeRerankingGateway>>>,
     recorded_rerankings: Mutex<Vec<RerankingPrompt>>,
     conversation_store: Mutex<Option<Arc<dyn crate::conversations::ConversationStore>>>,
+    title_agent: Mutex<Option<crate::conversations::TitleAgentFactory>>,
 }
 
 #[derive(Clone)]
@@ -72,6 +73,14 @@ impl AiManager {
 
     pub(crate) fn use_conversation_store(&self, store: Option<Arc<dyn crate::conversations::ConversationStore>>) {
         *self.state().conversation_store.lock().unwrap_or_else(|e| e.into_inner()) = store;
+    }
+
+    pub(crate) fn title_agent(&self) -> Option<crate::conversations::TitleAgentFactory> {
+        self.state().title_agent.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    pub(crate) fn use_title_agent(&self, factory: Option<crate::conversations::TitleAgentFactory>) {
+        *self.state().title_agent.lock().unwrap_or_else(|e| e.into_inner()) = factory;
     }
 
     pub fn config(&self) -> &AiConfig {
@@ -102,6 +111,10 @@ impl AiManager {
         let gateway = Arc::new(gateway);
         self.state().fake_agents.lock().unwrap().insert(agent, gateway.clone());
         gateway
+    }
+
+    pub(crate) fn fake_gateway_for(&self, agent: TypeId) -> Option<Arc<FakeTextGateway>> {
+        self.state().fake_agents.lock().unwrap().get(&agent).cloned()
     }
 
     pub fn has_fake_gateway_for(&self, agent: TypeId) -> bool {
