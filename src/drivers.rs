@@ -21,6 +21,8 @@ pub(crate) fn embedding_gateway(driver: &str) -> Option<Arc<dyn EmbeddingGateway
         "openai" => Some(Arc::new(crate::gateway::openai::OpenAiGateway::new())),
         "gemini" => Some(Arc::new(crate::gateway::gemini::GeminiGateway::new())),
         "cohere" => Some(Arc::new(crate::gateway::cohere::CohereGateway)),
+        "voyageai" => Some(Arc::new(crate::gateway::voyageai::VoyageAiGateway)),
+        "jina" => Some(Arc::new(crate::gateway::jina::JinaGateway)),
         _ => None,
     }
 }

@@ -67,6 +67,8 @@ impl Provider {
             "openai" | "azure" => "text-embedding-3-small",
             "gemini" => "gemini-embedding-2",
             "cohere" => "embed-v4.0",
+            "voyageai" => "voyage-4",
+            "jina" => "jina-embeddings-v4",
             _ => "",
         }
         .to_string()
@@ -78,6 +80,8 @@ impl Provider {
         }
         match self.driver() {
             "gemini" => 3072,
+            "voyageai" => 1024,
+            "jina" => 2048,
             _ => 1536,
         }
     }
@@ -88,6 +92,9 @@ impl Provider {
         let has_media = inputs.iter().any(|input| input.as_text().is_none());
         if !has_media {
             return Ok(());
+        }
+        if self.driver() == "voyageai" {
+            return validate_voyage_ai_embedding_inputs(inputs, model);
         }
         if self.driver() == "gemini" {
             let model = model.strip_prefix("models/").unwrap_or(model);
@@ -273,6 +280,31 @@ fn default_text_model(driver: &str, kind: &str) -> &'static str {
         ("gemini", _) => "gemini-4-hydrogen",
         _ => "",
     }
+}
+
+/// PHP's `VoyageAiProvider::validateEmbeddingInputs()`: images on its multimodal models, and
+/// videos on the latest one.
+fn validate_voyage_ai_embedding_inputs(inputs: &[crate::embeddings::EmbeddingInput], model: &str) -> Result<(), Error> {
+    use crate::files::{FileKind, FileSource};
+    for input in inputs {
+        let crate::embeddings::EmbeddingInput::File(file) = input else { continue };
+        match file.kind {
+            FileKind::Image if !matches!(file.source, FileSource::Provider(_)) => {
+                if !crate::gateway::voyageai::MULTIMODAL_MODELS.contains(&model) {
+                    return Err(Error::invalid(format!(
+                        "Model [{model}] does not support Voyage AI image embeddings. Use [voyage-multimodal-3.5] or [voyage-multimodal-3]."
+                    )));
+                }
+            }
+            FileKind::Video => {
+                if model != "voyage-multimodal-3.5" {
+                    return Err(Error::invalid(format!("Model [{model}] does not support Voyage AI video embeddings. Use [voyage-multimodal-3.5].")));
+                }
+            }
+            _ => return Err(Error::invalid("Provider [voyageai] only supports text, image, and video embeddings inputs.")),
+        }
+    }
+    Ok(())
 }
 
 /// A gateway for drivers not ported yet; it fails when used.
