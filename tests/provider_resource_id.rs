@@ -1,9 +1,6 @@
 //! Ported from tests/Feature/ProviderResourceIdTest.php.
 //!
-//! Each dataset is a loop over its cases. The OpenAI and Anthropic cases are left out: the Rust
-//! port has no OpenAI or Anthropic file gateway and no OpenAI store gateway yet, so those
-//! providers refuse file and store operations. The dot segment case runs on Azure instead of
-//! OpenAI for the same reason.
+//! Each dataset is a loop over its cases.
 //!
 //! The HTTP fake answers every request with an empty 200, as PHP's `Http::fake()` does; a
 //! gateway that can't parse that answer may fail, so the tests check the request that was sent,
@@ -50,7 +47,9 @@ fn assert_deleted(http: &client::HttpFake, url: &str) {
 #[laravel::test(app = app)]
 async fn file_ids_are_sent_as_a_single_path_segment(_app: Application) {
     let providers = [
+        ("openai", "https://api.openai.com/v1/files/"),
         ("azure", "https://test-resource.openai.azure.com/openai/v1/files/"),
+        ("anthropic", "https://api.anthropic.com/v1/files/"),
         ("openrouter", "https://openrouter.ai/api/v1/files/"),
         ("gemini", "https://generativelanguage.googleapis.com/v1beta/files/"),
     ];
@@ -68,6 +67,7 @@ async fn file_ids_are_sent_as_a_single_path_segment(_app: Application) {
 #[laravel::test(app = app)]
 async fn store_ids_are_sent_as_a_single_path_segment(_app: Application) {
     let providers = [
+        ("openai", "https://api.openai.com/v1/vector_stores/", ""),
         ("azure", "https://test-resource.openai.azure.com/openai/v1/vector_stores/", ""),
         ("gemini", "https://generativelanguage.googleapis.com/v1beta/fileSearchStores/", "?force=true"),
     ];
@@ -85,6 +85,7 @@ async fn store_ids_are_sent_as_a_single_path_segment(_app: Application) {
 #[laravel::test(app = app)]
 async fn store_document_ids_are_sent_as_a_single_path_segment(_app: Application) {
     let providers = [
+        ("openai", "https://api.openai.com/v1/vector_stores/store123/files/", ""),
         ("azure", "https://test-resource.openai.azure.com/openai/v1/vector_stores/store123/files/", ""),
         ("gemini", "https://generativelanguage.googleapis.com/v1beta/fileSearchStores/store123/documents/", "?force=true"),
     ];
@@ -137,7 +138,7 @@ async fn dot_segment_ids_are_rejected_before_a_request_is_sent(_app: Application
     let http = fake();
 
     for id in ["", ".", ".."] {
-        let result = Files::delete(id).provider("azure").await;
+        let result = Files::delete(id).provider("openai").await;
 
         assert!(matches!(result, Err(Error::InvalidArgument(_))), "{id:?}: {result:?}");
     }
