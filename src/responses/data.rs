@@ -234,3 +234,26 @@ pub struct Step {
     #[serde(skip)]
     pub raw: Option<super::RawResponse>,
 }
+
+/// PHP's `StructuredStep`: a step that also carries the structured output it produced. It reads
+/// as its [`Step`], and serializes as the step with a `structured` key.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct StructuredStep {
+    #[serde(flatten)]
+    pub step: Step,
+    pub structured: Map<String, Value>,
+}
+
+impl StructuredStep {
+    pub fn new(step: Step, structured: Map<String, Value>) -> Self {
+        Self { step, structured }
+    }
+}
+
+impl std::ops::Deref for StructuredStep {
+    type Target = Step;
+
+    fn deref(&self) -> &Step {
+        &self.step
+    }
+}
