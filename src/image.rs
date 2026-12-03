@@ -58,13 +58,11 @@ impl GeneratedImage {
     }
 
     fn random_storage_name(&self) -> String {
-        let extension = match self.mime() {
+        crate::support::random_storage_name(match self.mime() {
             "image/jpeg" => ".jpg",
             "image/webp" => ".webp",
             _ => ".png",
-        };
-        let name: String = crate::support::uuid().chars().filter(char::is_ascii_alphanumeric).collect();
-        format!("{name}{extension}")
+        })
     }
 
     /// Store the image under a random name in the directory, returning its path.
@@ -74,18 +72,7 @@ impl GeneratedImage {
 
     /// Store the image as `path/name`, or at `path` when `name` is `None`, returning its path.
     pub async fn store_as(&self, path: &str, name: Option<&str>, disk: Option<&str>) -> Result<String, Error> {
-        let (path, name) = match name {
-            Some(name) => (path, name),
-            None => ("", path),
-        };
-        let path = format!("{path}/{name}").trim_matches('/').to_string();
-        let disk = match disk {
-            Some(disk) => laravel::storage::disk(disk),
-            None => laravel::storage::default_disk(),
-        }
-        .map_err(|e| Error::Runtime(e.to_string()))?;
-        disk.put(&path, self.content()).await.map_err(|e| Error::Runtime(e.to_string()))?;
-        Ok(path)
+        crate::support::store_as(path, name, disk, self.content()).await
     }
 }
 

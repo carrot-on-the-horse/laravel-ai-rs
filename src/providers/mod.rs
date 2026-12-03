@@ -100,6 +100,37 @@ impl Provider {
         Err(crate::Error::invalid(format!("Provider [{}] only supports text embeddings inputs.", self.driver())))
     }
 
+    pub fn default_audio_model(&self) -> String {
+        if let Some(model) = self.config.get("models").and_then(|m| m.pointer("/audio/default")).and_then(Value::as_str) {
+            return model.to_string();
+        }
+        match self.driver() {
+            "eleven" => "eleven_multilingual_v2",
+            "gemini" => "gemini-3.8-flash-lite-tts",
+            "mistral" => "voxtral-mini-tts-3-0",
+            "openai" => "gpt-4o-mini-tts",
+            "openrouter" => "google/gemini-3.8-flash-lite-tts",
+            _ => "",
+        }
+        .to_string()
+    }
+
+    pub fn default_transcription_model(&self) -> String {
+        if let Some(model) = self.config.get("models").and_then(|m| m.pointer("/transcription/default")).and_then(Value::as_str) {
+            return model.to_string();
+        }
+        match self.driver() {
+            "eleven" => "scribe_v2",
+            "gemini" => "gemini-3.5-transcribe",
+            "groq" => "whisper-large-v3-turbo",
+            "mistral" => "voxtral-mini-transcribe-3-0",
+            "openai" => "gpt-transcribe",
+            "openrouter" => "openai/gpt-transcribe",
+            _ => "",
+        }
+        .to_string()
+    }
+
     pub fn default_image_model(&self) -> String {
         if let Some(model) = self.config.get("models").and_then(|m| m.pointer("/image/default")).and_then(Value::as_str) {
             return model.to_string();

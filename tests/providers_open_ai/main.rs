@@ -4,6 +4,7 @@
 mod common;
 
 mod agent_fake;
+mod audio;
 mod base_url;
 mod embedding;
 mod encrypted_reasoning;
@@ -20,3 +21,4 @@ mod request_mapping;
 mod tool_call_loop;
 mod tool_mapping;
 mod tool_search;
+mod transcription;

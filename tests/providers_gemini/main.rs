@@ -4,6 +4,7 @@
 mod common;
 
 mod agent_fake;
+mod audio;
 mod error_handling;
 mod image_generation;
 mod base_url;
@@ -17,3 +18,4 @@ mod message_mapping;
 mod streaming;
 mod tool_call_loop;
 mod tool_mapping;
+mod transcription;

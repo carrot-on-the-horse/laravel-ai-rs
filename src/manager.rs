@@ -6,7 +6,9 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 use crate::config::AiConfig;
+use crate::audio::{AudioPrompt, FakeAudioGateway};
 use crate::image::{FakeImageGateway, ImagePrompt};
+use crate::transcription::{FakeTranscriptionGateway, TranscriptionPrompt};
 use crate::embeddings::{EmbeddingsPrompt, FakeEmbeddingGateway};
 use crate::gateway::TextGateway;
 use crate::gateway::fake::FakeTextGateway;
@@ -24,6 +26,10 @@ pub struct AiState {
     recorded_embeddings: Mutex<Vec<EmbeddingsPrompt>>,
     images_fake: Mutex<Option<Arc<FakeImageGateway>>>,
     recorded_images: Mutex<Vec<ImagePrompt>>,
+    audio_fake: Mutex<Option<Arc<FakeAudioGateway>>>,
+    recorded_audio: Mutex<Vec<AudioPrompt>>,
+    transcriptions_fake: Mutex<Option<Arc<FakeTranscriptionGateway>>>,
+    recorded_transcriptions: Mutex<Vec<TranscriptionPrompt>>,
 }
 
 #[derive(Clone)]
@@ -124,5 +130,41 @@ impl AiManager {
 
     pub fn recorded_images(&self) -> Vec<ImagePrompt> {
         self.state().recorded_images.lock().unwrap().clone()
+    }
+
+    pub fn fake_audio(&self, gateway: FakeAudioGateway) -> Arc<FakeAudioGateway> {
+        let gateway = Arc::new(gateway);
+        *self.state().audio_fake.lock().unwrap() = Some(gateway.clone());
+        gateway
+    }
+
+    pub fn audio_fake(&self) -> Option<Arc<FakeAudioGateway>> {
+        self.state().audio_fake.lock().unwrap().clone()
+    }
+
+    pub fn record_audio(&self, prompt: AudioPrompt) {
+        self.state().recorded_audio.lock().unwrap().push(prompt);
+    }
+
+    pub fn recorded_audio(&self) -> Vec<AudioPrompt> {
+        self.state().recorded_audio.lock().unwrap().clone()
+    }
+
+    pub fn fake_transcriptions(&self, gateway: FakeTranscriptionGateway) -> Arc<FakeTranscriptionGateway> {
+        let gateway = Arc::new(gateway);
+        *self.state().transcriptions_fake.lock().unwrap() = Some(gateway.clone());
+        gateway
+    }
+
+    pub fn transcriptions_fake(&self) -> Option<Arc<FakeTranscriptionGateway>> {
+        self.state().transcriptions_fake.lock().unwrap().clone()
+    }
+
+    pub fn record_transcription(&self, prompt: TranscriptionPrompt) {
+        self.state().recorded_transcriptions.lock().unwrap().push(prompt);
+    }
+
+    pub fn recorded_transcriptions(&self) -> Vec<TranscriptionPrompt> {
+        self.state().recorded_transcriptions.lock().unwrap().clone()
     }
 }

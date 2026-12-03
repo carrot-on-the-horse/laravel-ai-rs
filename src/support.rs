@@ -50,3 +50,53 @@ pub fn words(value: &str, limit: usize) -> String {
     }
     value.to_string()
 }
+
+/// PHP's `Storable` trait: a random 40-character name with the extension.
+pub(crate) fn random_storage_name(extension: &str) -> String {
+    let mut name: String = uuid().chars().filter(char::is_ascii_alphanumeric).collect();
+    name.push_str(&uuid().chars().filter(char::is_ascii_alphanumeric).collect::<String>());
+    name.truncate(40);
+    format!("{name}{extension}")
+}
+
+/// PHP's `Storable::storeAs()`: store bytes as `path/name`, or at `path` when `name` is `None`.
+pub(crate) async fn store_as(path: &str, name: Option<&str>, disk: Option<&str>, contents: Vec<u8>) -> Result<String, crate::Error> {
+    use crate::Error;
+    let (path, name) = match name {
+        Some(name) => (path, name),
+        None => ("", path),
+    };
+    let path = format!("{path}/{name}").trim_matches('/').to_string();
+    let disk = match disk {
+        Some(disk) => laravel::storage::disk(disk),
+        None => laravel::storage::default_disk(),
+    }
+    .map_err(|e| Error::Runtime(e.to_string()))?;
+    disk.put(&path, contents).await.map_err(|e| Error::Runtime(e.to_string()))?;
+    Ok(path)
+}
+
+/// PHP's `array_replace_recursive()`: objects merge by key and arrays by index, recursively.
+pub(crate) fn replace_recursive(base: &mut Value, replacement: Value) {
+    match (base, replacement) {
+        (Value::Object(base), Value::Object(replacement)) => {
+            for (key, value) in replacement {
+                match base.get_mut(&key) {
+                    Some(existing) => replace_recursive(existing, value),
+                    None => {
+                        base.insert(key, value);
+                    }
+                }
+            }
+        }
+        (Value::Array(base), Value::Array(replacement)) => {
+            for (index, value) in replacement.into_iter().enumerate() {
+                match base.get_mut(index) {
+                    Some(existing) => replace_recursive(existing, value),
+                    None => base.push(value),
+                }
+            }
+        }
+        (base, replacement) => *base = replacement,
+    }
+}

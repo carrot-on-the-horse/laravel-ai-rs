@@ -198,3 +198,158 @@ async fn image_edit_content(image: &crate::files::File) -> Result<Vec<u8>, Error
         _ => image.content().await,
     }
 }
+
+#[async_trait::async_trait]
+impl crate::audio::AudioGateway for OpenAiGateway {
+    /// PHP's `OpenAiGateway::generateAudio()`: `audio/speech`, returning mp3 bytes.
+    async fn generate_audio(
+        &self,
+        provider: &Provider,
+        model: &str,
+        text: &str,
+        voice: &str,
+        instructions: Option<&str>,
+        timeout: u64,
+        provider_options: &serde_json::Map<String, Value>,
+    ) -> Result<crate::audio::AudioResponse, Error> {
+        let voice = match voice {
+            crate::audio::DEFAULT_MALE => Value::from("ash"),
+            crate::audio::DEFAULT_FEMALE => Value::from("alloy"),
+            id if id.starts_with("voice_") => serde_json::json!({"id": id}),
+            name => Value::from(name),
+        };
+
+        let mut body = serde_json::Map::new();
+        body.insert("speed".into(), 1.0.into());
+        body.extend(provider_options.clone());
+        body.insert("model".into(), model.into());
+        body.insert("input".into(), text.into());
+        body.insert("voice".into(), voice);
+        body.insert("response_format".into(), "mp3".into());
+        if let Some(instructions) = instructions.filter(|i| !i.is_empty()) {
+            body.insert("instructions".into(), instructions.into());
+        }
+
+        let request = Self::client(provider, Some(timeout)).post("audio/speech").json(&body);
+        let response = with_error_handling(self, provider.name(), request).await?;
+
+        use base64::Engine;
+        Ok(crate::audio::AudioResponse::new(
+            base64::engine::general_purpose::STANDARD.encode(response.bytes()),
+            crate::responses::data::Usage::default(),
+            crate::responses::data::Meta::new(provider.name(), model),
+            Some("audio/mpeg"),
+        )
+        .with_raw_response(&response))
+    }
+}
+
+#[async_trait::async_trait]
+impl crate::transcription::TranscriptionGateway for OpenAiGateway {
+    /// PHP's `OpenAiGateway::generateTranscription()`: a multipart `audio/transcriptions` request.
+    async fn generate_transcription(
+        &self,
+        provider: &Provider,
+        model: &str,
+        audio: &crate::files::File,
+        language: Option<&str>,
+        diarize: bool,
+        timeout: u64,
+        provider_options: &serde_json::Map<String, Value>,
+    ) -> Result<crate::transcription::TranscriptionResponse, Error> {
+        use crate::transcription::{TranscriptionResponse, TranscriptionSegment, TranscriptionUsage};
+
+        let uses_languages = model.starts_with("gpt-transcribe");
+        if uses_languages && diarize {
+            return Err(Error::Logic(format!("OpenAI model [{model}] does not support diarization.")));
+        }
+        if diarize && provider_options.get("prompt").is_some_and(|p| !p.is_null() && p.as_str().is_none_or(|p| !p.trim().is_empty())) {
+            return Err(Error::Logic("OpenAI does not support the `prompt` option for diarized transcriptions.".into()));
+        }
+        let model = if provider.driver() == "openai" && !diarize { model.replace("-diarize", "") } else { model.to_string() };
+
+        let mut options = provider_options.clone();
+        let mut languages = Vec::new();
+        if uses_languages {
+            let requested = match language {
+                Some(language) => Value::from(language),
+                None => options.get("languages").or_else(|| options.get("language")).cloned().unwrap_or(Value::Null),
+            };
+            languages = match requested {
+                Value::Null => Vec::new(),
+                Value::Array(values) => values,
+                value => vec![value],
+            };
+            options.remove("language");
+            options.remove("languages");
+        }
+
+        let mut fields: Vec<(String, String)> = options.into_iter().filter_map(|(name, value)| Some((name, form_value(&value)?))).collect();
+        for value in &languages {
+            if let Some(value) = form_value(value) {
+                fields.push(("languages[]".into(), value));
+            }
+        }
+        let mut core = vec![("model", model.clone())];
+        if let Some(language) = language.filter(|l| !uses_languages && !l.is_empty()) {
+            core.push(("language", language.to_string()));
+        }
+        core.push(("response_format", if diarize { "diarized_json" } else { "json" }.to_string()));
+        for (name, value) in core {
+            fields.retain(|(existing, _)| existing != name);
+            fields.push((name.to_string(), value));
+        }
+
+        let mime = audio.resolve_mime_type().await;
+        let mut attachment =
+            laravel::http::client::Attachment::from_data(audio.content().await?, crate::transcription::audio_filename(audio, mime.as_deref()));
+        if let Some(mime) = &mime {
+            attachment = attachment.mime(mime.clone());
+        }
+        let request = Self::client(provider, Some(timeout)).attach("file", attachment).post("audio/transcriptions").form(&fields);
+        let response = with_error_handling(self, provider.name(), request).await?;
+        let data: Value = response.json().map_err(Error::Request)?;
+
+        let number = |value: Option<&Value>| value.and_then(Value::as_f64);
+        let segments = data
+            .get("segments")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .map(|segment| {
+                let text = |key: &str| segment.get(key).and_then(Value::as_str).unwrap_or_default().to_string();
+                TranscriptionSegment::new(
+                    text("text"),
+                    text("speaker"),
+                    number(segment.get("start")).unwrap_or(0.0),
+                    number(segment.get("end")).unwrap_or(0.0),
+                )
+            })
+            .collect();
+        let usage = TranscriptionUsage {
+            input_tokens: data.pointer("/usage/input_tokens").and_then(Value::as_u64).unwrap_or(0),
+            output_tokens: data.pointer("/usage/output_tokens").and_then(Value::as_u64).unwrap_or(0),
+            audio_seconds: number(data.pointer("/usage/seconds")).or_else(|| number(data.get("duration"))),
+            ..Default::default()
+        };
+
+        Ok(TranscriptionResponse::new(
+            data.get("text").and_then(Value::as_str).unwrap_or_default(),
+            segments,
+            usage,
+            crate::responses::data::Meta::new(provider.name(), model),
+        )
+        .with_raw_response(&response))
+    }
+}
+
+/// A multipart form field's text, as PHP sends a scalar; null leaves the field out.
+fn form_value(value: &Value) -> Option<String> {
+    match value {
+        Value::Null => None,
+        Value::String(text) => Some(text.clone()),
+        Value::Bool(flag) => Some(if *flag { "1" } else { "0" }.into()),
+        Value::Number(number) => Some(number.to_string()),
+        other => Some(other.to_string()),
+    }
+}

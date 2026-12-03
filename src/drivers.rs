@@ -32,3 +32,19 @@ pub(crate) fn image_gateway(driver: &str) -> Option<Arc<dyn crate::image::ImageG
         _ => None,
     }
 }
+
+pub(crate) fn audio_gateway(driver: &str) -> Option<Arc<dyn crate::audio::AudioGateway>> {
+    match driver {
+        "openai" => Some(Arc::new(crate::gateway::openai::OpenAiGateway::new())),
+        "gemini" => Some(Arc::new(crate::gateway::gemini::GeminiGateway::new())),
+        _ => None,
+    }
+}
+
+pub(crate) fn transcription_gateway(driver: &str) -> Option<Arc<dyn crate::transcription::TranscriptionGateway>> {
+    match driver {
+        "openai" => Some(Arc::new(crate::gateway::openai::OpenAiGateway::new())),
+        "gemini" => Some(Arc::new(crate::gateway::gemini::GeminiGateway::new())),
+        _ => None,
+    }
+}
