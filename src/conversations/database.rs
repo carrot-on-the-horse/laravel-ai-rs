@@ -662,8 +662,7 @@ fn assistant_turn_from(row: &MessageRow) -> Vec<Message> {
             .iter()
             .filter(|call| failed || is_answered(call) || call_id(call).is_some_and(|id| pending.contains(&id)))
             .collect();
-        let tool_calls: Vec<ToolCall> =
-            replayed.iter().filter_map(|call| serde_json::from_value(Value::Object((*call).clone())).ok()).collect();
+        let tool_calls: Vec<ToolCall> = replayed.iter().filter_map(|call| tool_call_from(call)).collect();
         // A failed turn died with calls it never answered, so the model is told it may have run them...
         let tool_results: Vec<ToolResult> = replayed
             .iter()
@@ -686,6 +685,21 @@ fn assistant_turn_from(row: &MessageRow) -> Vec<Message> {
         }
     }
     messages
+}
+
+/// PHP's `ToolCall::fromArray()`. PHP stores empty arguments as `[]`, so a list reads as none.
+fn tool_call_from(call: &Map<String, Value>) -> Option<ToolCall> {
+    let string = |key: &str| call.get(key).and_then(Value::as_str).map(str::to_string);
+    Some(ToolCall {
+        id: call_id(call)?,
+        name: string("name").unwrap_or_default(),
+        arguments: call.get("arguments").and_then(Value::as_object).cloned().unwrap_or_default(),
+        result_id: string("result_id"),
+        reasoning_id: string("reasoning_id"),
+        reasoning_summary: call.get("reasoning_summary").filter(|summary| !summary.is_null()).cloned(),
+        reasoning_encrypted_content: string("reasoning_encrypted_content"),
+        thought_signature: string("thought_signature"),
+    })
 }
 
 /// PHP's `ToolResult::fromArray()`.

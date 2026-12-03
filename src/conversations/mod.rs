@@ -34,7 +34,7 @@ use crate::responses::AgentResponse;
 use crate::responses::data::ToolResult;
 use crate::{Agent, Error};
 
-pub use database::DatabaseConversationStore;
+pub use database::{ConversationPage, DatabaseConversationStore};
 pub use stored_message::{MessageStatus, StoredMessage};
 
 /// A participant's key: PHP's `string|int`.
