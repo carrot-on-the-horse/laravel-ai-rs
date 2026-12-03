@@ -35,6 +35,7 @@ pub mod agents;
 pub mod anthropic;
 pub mod conversation_store;
 pub mod gemini;
+pub mod groq;
 pub mod openai;
 pub mod protocol;
 pub mod streaming;

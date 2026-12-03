@@ -1,17 +1,27 @@
 //! Ported from tests/Feature/AgentEventsTest.php.
 //!
-//! PHP runs the failover cases against Groq; until that provider lands they run against two
-//! OpenAI-driver providers, which fail over the same way. Events carry a `Failure` (message,
-//! failoverable, rate limited, stream error) where PHP carries the exception. Shared-provider,
-//! conversation title and approval cases come with those features. A streamed sub-agent runs to
-//! completion inside its tool call; streaming its events through the parent comes later.
+//! The failover cases PHP runs against Groq run against two OpenAI-driver providers, which fail
+//! over the same way. Events carry a `Failure` (message, failoverable, rate limited, stream
+//! error) where PHP carries the exception, and `AgentPrompted` carries the reply's `text` where
+//! PHP carries the response. PHP's `Event::fakeExcept([ToolFailed::class])` with a rethrowing
+//! listener is an app whose `ToolFailed` listener fails and whose other events are recorded by
+//! listeners; the listener's error is not the tool's `RateLimitedException`, so the run fails
+//! with the tool's message rather than a rate limit.
 
 mod common;
 
 use std::any::TypeId;
 use std::sync::Arc;
 
-use common::agents::{AssistantAgent, DelegatingAgent, MultiStepToolAgent, ResearchAgent, ToolUsingAgent};
+use common::agents::{
+    AssistantAgent, DelegatingAgent, MultiStepToolAgent, OrchestratorAgent, RateLimitedToolAgent, RememberingAssistantAgent,
+    RememberingThrowingApprovableAgent, RememberingToolUsingAgent, ResearchAgent, ToolUsingAgent,
+};
+use common::conversation_store::{FakeConversationStore, InMemoryConversationStore};
+use common::groq;
+use laravel::event::Event;
+use laravel_ai_rs::approvals::Decisions;
+use laravel_ai_rs::conversations::{ConversationTitleAgent, Participant, RemembersConversations, use_store};
 use common::openai::{completed, fake_response, output_text_delta, output_text_done, response_created, sse_response};
 use laravel::event;
 use laravel::http::client;
@@ -481,4 +491,354 @@ fn the_parent_invocation_never_travels_outside_the_current_process() {
     // The pair lives in a task-local scoped to the tool call's future, so nothing outside it
     // (a queued job, a later prompt, another task) can observe it.
     assert_eq!(laravel_ai_rs::support::parent_invocation(), (None, None));
+}
+
+/// Unfaked agents share one memoized provider, and therefore one generation loop, which is the
+/// case the tool invocation id has to survive.
+fn shared_provider_app() -> Application {
+    common::configure()
+        .with_config(|config, _| {
+            let ai = config.section_mut::<AiConfig>();
+            ai.default = "shared".into();
+            let settings = ai.provider_mut("shared");
+            settings.insert("driver".into(), "groq".into());
+            settings.insert("key".into(), "test-key".into());
+        })
+        .create()
+}
+
+#[laravel::test(app = shared_provider_app)]
+async fn a_nested_sub_agent_sharing_the_parent_provider_instance_does_not_overwrite_the_parent_tool_invocation_id(_app: Application) {
+    let events = event::fake();
+    let _http = client::fake().prevent_stray_requests().with(
+        "*",
+        client::sequence()
+            .push(groq::tool_call_response("middle_manager", json!({"task": "Deep-dive on Laravel caching"}), "call_001"))
+            .push(groq::tool_call_response("research_agent", json!({"task": "Research Laravel caching internals"}), "call_002"))
+            .push(groq::response("Deep research result"))
+            .push(groq::response("Research delegated."))
+            .push(groq::response("Delegated to middle manager.")),
+    );
+
+    OrchestratorAgent.prompt("Do a deep dive on Laravel caching").await.unwrap();
+
+    let invoking = events.dispatched::<InvokingTool>();
+    let invoked = events.dispatched::<ToolInvoked>();
+    assert_eq!(invoking.len(), 2);
+    assert_eq!(invoked.len(), 2);
+
+    for agent in ["middle_manager", "research_agent"] {
+        let start = invoking.iter().find(|e| e.tool.name() == agent).expect("an InvokingTool event");
+        let end = invoked.iter().find(|e| e.tool.name() == agent).expect("a ToolInvoked event");
+        assert_eq!(end.tool_invocation_id, start.tool_invocation_id);
+    }
+
+    let ids: std::collections::HashSet<_> = invoking.iter().map(|e| e.tool_invocation_id.clone()).collect();
+    assert_eq!(ids.len(), 2);
+}
+
+fn user() -> Participant {
+    Participant::new("stdClass", 1)
+}
+
+#[laravel::test(app = app)]
+async fn conversation_title_generation_does_not_report_steps_against_the_run_that_triggered_it(_app: Application) {
+    use_store(Arc::new(FakeConversationStore));
+    let events = event::fake();
+    RememberingAssistantAgent::fake(["Fake response", "A Nice Title"]);
+
+    let response = RememberingAssistantAgent::default().for_user(user()).prompt("Test prompt").await.unwrap();
+
+    assert_eq!(events.dispatched::<StartingStep>().iter().filter(|e| e.invocation_id == response.invocation_id).count(), 1);
+    assert_eq!(events.dispatched::<StepCompleted>().iter().filter(|e| e.invocation_id == response.invocation_id).count(), 1);
+}
+
+/// The `conversation title events` group's `beforeEach`: titles on, Groq keyed.
+fn title_app() -> Application {
+    title_app_with(|_| {})
+}
+
+fn title_app_with(events: impl FnOnce(&mut laravel::event::Dispatcher) + 'static) -> Application {
+    common::configure()
+        .with_config(|config, _| {
+            let ai = config.section_mut::<AiConfig>();
+            ai.conversations.generate_title = true;
+            ai.provider_mut("groq").insert("key".into(), "test-key".into());
+        })
+        .with_events(move |dispatcher, _| events(dispatcher))
+        .create()
+}
+
+fn in_memory_store() -> InMemoryConversationStore {
+    let store = InMemoryConversationStore::default();
+    use_store(Arc::new(store.clone()));
+    store
+}
+
+#[laravel::test(app = title_app)]
+async fn conversation_title_generation_is_reported_as_its_own_agent_run(_app: Application) {
+    let _store = in_memory_store();
+    let events = event::fake();
+    let _http = client::fake()
+        .prevent_stray_requests()
+        .with("*", client::sequence().push(groq::response("Hello there.")).push(groq::response("Greeting Conversation")));
+
+    let response = RememberingAssistantAgent::default().for_user(user()).prompt("Hello").provider("groq").await.unwrap();
+
+    let titles: Vec<_> = events
+        .dispatched::<AgentPrompted>()
+        .into_iter()
+        .filter(|e| e.prompt.parent_invocation_id.as_deref() == Some(response.invocation_id.as_str()))
+        .collect();
+    assert_eq!(titles.len(), 1);
+    let title = &titles[0];
+
+    assert_ne!(title.invocation_id, response.invocation_id);
+    assert_eq!(title.prompt.provider.name(), "groq");
+    assert_eq!(title.prompt.model, "openai/gpt-oss-20b");
+    assert_eq!(title.prompt.prompt, "Hello");
+    assert_eq!(title.text, "Greeting Conversation");
+
+    let title_invocation = title.invocation_id.clone();
+    events.assert_dispatched_where::<StepCompleted>(move |e| e.invocation_id == title_invocation);
+}
+
+#[laravel::test(app = title_app)]
+async fn a_failed_conversation_title_run_falls_back_to_the_prompt_without_failing_the_turn(_app: Application) {
+    let store = in_memory_store();
+    let events = event::fake();
+    let _http = client::fake()
+        .prevent_stray_requests()
+        .with("*", client::sequence().push(groq::response("Hello there.")).push(client::response().status(500)));
+
+    let response = RememberingAssistantAgent::default().for_user(user()).prompt("Hello").provider("groq").await.unwrap();
+
+    assert_eq!(response.text, "Hello there.");
+    assert_eq!(store.conversations()[response.conversation_id.as_deref().unwrap()].2, "Hello");
+
+    let failed = events.dispatched::<AgentFailed>();
+    assert_eq!(failed.len(), 1);
+    assert_eq!(failed[0].prompt.agent.agent_type_id(), TypeId::of::<ConversationTitleAgent>());
+    assert_eq!(failed[0].prompt.parent_invocation_id.as_deref(), Some(response.invocation_id.as_str()));
+    assert!(failed[0].failure.message.contains("500"), "{}", failed[0].failure.message);
+}
+
+#[laravel::test(app = title_app)]
+async fn a_turn_that_fails_after_a_step_reports_its_title_run_against_the_failed_run(_app: Application) {
+    let _store = in_memory_store();
+    let events = event::fake();
+    let _http = client::fake().prevent_stray_requests().with(
+        "*",
+        client::sequence()
+            .push(groq::default_tool_call_response())
+            .push(client::response().status(500))
+            .push(groq::response("Number Report")),
+    );
+
+    let error = RememberingToolUsingAgent::default().for_user(user()).prompt("Generate a number").provider("groq").await.unwrap_err();
+    assert!(error.to_string().contains("500"), "{error}");
+
+    let failed = events.dispatched::<AgentFailed>();
+    assert_eq!(failed.len(), 1);
+    let failed_run = failed[0].invocation_id.clone();
+
+    events.assert_dispatched_where::<AgentPrompted>(move |e| {
+        e.prompt.parent_invocation_id.as_deref() == Some(failed_run.as_str()) && e.text == "Number Report"
+    });
+}
+
+fn title_app_with_throwing_listener() -> Application {
+    title_app_with(|events| {
+        events.listen(|event: Event<AgentPrompted>| async move {
+            if event.prompt.parent_invocation_id.is_some() {
+                return Err(laravel::Error::msg("observability backend is down"));
+            }
+            Ok(())
+        });
+    })
+}
+
+#[laravel::test(app = title_app_with_throwing_listener)]
+async fn a_throwing_listener_on_the_title_run_does_not_fail_the_turn(_app: Application) {
+    let store = in_memory_store();
+    let _http = client::fake()
+        .prevent_stray_requests()
+        .with("*", client::sequence().push(groq::response("Hello there.")).push(groq::response("Greeting Conversation")));
+
+    let response = RememberingAssistantAgent::default().for_user(user()).prompt("Hello").provider("groq").await.unwrap();
+
+    assert_eq!(response.text, "Hello there.");
+    assert_eq!(store.conversations()[response.conversation_id.as_deref().unwrap()].2, "Hello");
+}
+
+fn title_app_without_titles() -> Application {
+    common::configure()
+        .with_config(|config, _| {
+            let ai = config.section_mut::<AiConfig>();
+            ai.conversations.generate_title = false;
+            ai.provider_mut("groq").insert("key".into(), "test-key".into());
+        })
+        .create()
+}
+
+#[laravel::test(app = title_app_without_titles)]
+async fn disabled_conversation_title_generation_makes_no_title_call(_app: Application) {
+    let _store = in_memory_store();
+    let http = client::fake().prevent_stray_requests().with("*", client::sequence().push(groq::response("Hello there.")));
+
+    RememberingAssistantAgent::default().for_user(user()).prompt("Hello").provider("groq").await.unwrap();
+
+    assert_eq!(http.sent().len(), 1);
+}
+
+fn approvals_app() -> Application {
+    common::configure_with_database()
+        .with_config(|config, _| config.section_mut::<AiConfig>().conversations.generate_title = false)
+        .create()
+}
+
+fn anthropic_message(id: &str, content: serde_json::Value, stop_reason: &str) -> client::FakeResponse {
+    client::response().json(json!({
+        "id": id,
+        "type": "message",
+        "role": "assistant",
+        "model": "claude-sonnet-4-6",
+        "content": content,
+        "stop_reason": stop_reason,
+        "usage": {"input_tokens": 10, "output_tokens": 5},
+    }))
+}
+
+#[laravel::test(app = approvals_app)]
+async fn a_tool_that_fails_while_resuming_an_approval_reports_the_failure_once_and_continues_the_run(_app: Application) {
+    let events = event::fake();
+    let _http = client::fake().with(
+        "api.anthropic.com/*",
+        client::sequence()
+            .push(anthropic_message(
+                "msg_tool_1",
+                json!([{"type": "tool_use", "id": "toolu_1", "name": "ThrowingApprovableGenerator", "input": {}}]),
+                "tool_use",
+            ))
+            .push(anthropic_message("msg_2", json!([{"type": "text", "text": "The tool could not run."}]), "end_turn")),
+    );
+
+    let paused = RememberingThrowingApprovableAgent::default().for_user(user()).prompt("Generate a number").provider("anthropic").await.unwrap();
+    assert!(paused.has_pending_approvals());
+
+    let resumed = RememberingThrowingApprovableAgent::default()
+        .continue_conversation(paused.conversation_id.clone().unwrap(), Some(user()))
+        .prompt(Decisions::new([("toolu_1", true)]).unwrap())
+        .provider("anthropic")
+        .await
+        .unwrap();
+
+    // The resume path turns the failure into a tool result, so the run survives but still reports the failure exactly once...
+    let failures = events.dispatched::<ToolFailed>();
+    assert_eq!(failures.len(), 1);
+    events.assert_not_dispatched::<ToolInvoked>();
+    events.assert_not_dispatched::<AgentFailed>();
+
+    assert_eq!(resumed.text, "The tool could not run.");
+
+    let invoking = events.dispatched::<InvokingTool>().remove(0);
+    assert_eq!(failures[0].error, "Forced to throw exception.");
+    assert_eq!(failures[0].tool_invocation_id, invoking.tool_invocation_id);
+}
+
+fn only_groq_app() -> Application {
+    common::configure()
+        .with_config(|config, _| {
+            let ai = config.section_mut::<AiConfig>();
+            let settings = ai.provider_mut("only");
+            settings.insert("driver".into(), "groq".into());
+            settings.insert("key".into(), "test-key".into());
+        })
+        .create()
+}
+
+#[laravel::test(app = only_groq_app)]
+async fn a_provider_error_inside_the_stream_closes_the_step_it_opened(_app: Application) {
+    let events = event::fake();
+    let _http = client::fake().prevent_stray_requests().with("*", client::sequence().push(groq::stream_error_response("Upstream exploded.")));
+
+    let mut response = AssistantAgent.stream("Hi").provider("only").await.unwrap();
+    let error = response.collect_events().await.unwrap_err();
+    assert!(error.to_string().contains("Upstream exploded."), "{error}");
+
+    // The provider reported the error in the stream rather than throwing, but the step still has to close...
+    assert_eq!(events.dispatched::<StartingStep>().len(), 1);
+    assert_eq!(events.dispatched::<StepFailed>().len(), 1);
+    events.assert_not_dispatched::<StepCompleted>();
+    events.assert_dispatched::<AgentFailed>();
+    events.assert_not_dispatched::<AgentStreamed>();
+
+    let starting = events.dispatched::<StartingStep>().remove(0);
+    let failed = events.dispatched::<StepFailed>().remove(0);
+
+    assert_eq!(failed.invocation_id, starting.invocation_id);
+    assert_eq!(failed.step_number, starting.step_number);
+    assert!(failed.failure.stream_error);
+    assert_eq!(failed.failure.message, "Upstream exploded.");
+
+    // The provider's own classification rides on the error, so a listener never loses the error's type or metadata...
+    let Error::Stream(Some(event)) = &error else { panic!("expected a stream error, got {error:?}") };
+    assert_eq!(event.message, "Upstream exploded.");
+    assert_eq!(event.kind, "server_error");
+}
+
+type Recorded = Arc<std::sync::Mutex<Vec<&'static str>>>;
+
+fn recorded() -> &'static Recorded {
+    static RECORDED: std::sync::OnceLock<Recorded> = std::sync::OnceLock::new();
+    RECORDED.get_or_init(Recorded::default)
+}
+
+fn rethrowing_tool_failures_app() -> Application {
+    common::configure()
+        .with_config(|config, _| {
+            let ai = config.section_mut::<AiConfig>();
+            for name in ["primary", "backup"] {
+                let settings = ai.provider_mut(name);
+                settings.insert("driver".into(), "groq".into());
+                settings.insert("key".into(), "test-key".into());
+            }
+        })
+        .with_events(|events, _| {
+            events.listen(|event: Event<ToolFailed>| async move { Err::<(), _>(laravel::Error::msg(event.error.clone())) });
+            events.listen(|_: Event<AgentFailed>| async {
+                recorded().lock().unwrap().push("AgentFailed");
+                Ok::<(), laravel::Error>(())
+            });
+            events.listen(|_: Event<AgentFailedOver>| async {
+                recorded().lock().unwrap().push("AgentFailedOver");
+                Ok::<(), laravel::Error>(())
+            });
+        })
+        .create()
+}
+
+#[laravel::test(app = rethrowing_tool_failures_app)]
+async fn a_streamed_failure_after_the_stream_started_reports_the_run_as_failed(_app: Application) {
+    recorded().lock().unwrap().clear();
+    let _http = client::fake()
+        .prevent_stray_requests()
+        .with("*", client::sequence().push(groq::stream_tool_call_response("RateLimitedNumberGenerator", "call_123")));
+
+    let mut response = RateLimitedToolAgent.stream("Generate").provider(["primary", "backup"]).await.unwrap();
+
+    let mut seen = 0;
+    // The stream had already reached the consumer, so the run can no longer be replayed against the backup...
+    let error = response.each(|_| {
+        seen += 1;
+        true
+    })
+    .await
+    .unwrap_err();
+    assert!(error.to_string().contains("Rate limited while running the tool."), "{error}");
+    assert!(seen > 0);
+
+    let recorded = recorded().lock().unwrap().clone();
+    assert_eq!(recorded.iter().filter(|e| **e == "AgentFailed").count(), 1);
+    assert!(!recorded.contains(&"AgentFailedOver"));
 }

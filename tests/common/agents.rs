@@ -746,3 +746,38 @@ impl Agent for RememberingUngatedApprovableAgent {
         vec![ApprovableNumberGenerator.without_approval()]
     }
 }
+
+/// tests/Fixtures/Agents/RateLimitedToolAgent.php
+#[allow(dead_code)]
+pub struct RateLimitedToolAgent;
+
+impl Agent for RateLimitedToolAgent {
+    fn instructions(&self) -> String {
+        "You are a helpful assistant that generates numbers using the tool available to you.".into()
+    }
+
+    fn tools(&self) -> Vec<Arc<dyn Tool>> {
+        vec![Arc::new(super::tools::RateLimitedNumberGenerator)]
+    }
+}
+
+/// tests/Fixtures/Agents/RememberingThrowingApprovableAgent.php
+#[derive(Default)]
+#[allow(dead_code)]
+pub struct RememberingThrowingApprovableAgent {
+    pub conversation: laravel_ai_rs::conversations::Conversation,
+}
+
+impl Agent for RememberingThrowingApprovableAgent {
+    fn instructions(&self) -> String {
+        "You are a helpful assistant that always uses the available tool to generate a number.".into()
+    }
+
+    fn conversation(&self) -> Option<&laravel_ai_rs::conversations::Conversation> {
+        Some(&self.conversation)
+    }
+
+    fn tools(&self) -> Vec<Arc<dyn Tool>> {
+        vec![Arc::new(super::tools::ThrowingApprovableGenerator)]
+    }
+}

@@ -244,3 +244,19 @@ impl Tool for SecretCodeGenerator {
         Ok("ZEBRA-4417".into())
     }
 }
+
+/// tests/Fixtures/Tools/RateLimitedNumberGenerator.php. PHP throws a `RateLimitedException`; a
+/// Rust tool fails with its message.
+#[derive(Default)]
+pub struct RateLimitedNumberGenerator;
+
+#[async_trait::async_trait]
+impl Tool for RateLimitedNumberGenerator {
+    fn description(&self) -> String {
+        "This tool can be used to generate cryptographically secure random numbers.".into()
+    }
+
+    async fn handle(&self, _request: ToolRequest) -> Result<String, ToolError> {
+        Err(ToolError::new("Rate limited while running the tool."))
+    }
+}
