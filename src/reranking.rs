@@ -36,10 +36,23 @@ impl std::fmt::Display for RankedDocument {
 }
 
 /// PHP's `RerankingUsage`.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct RerankingUsage {
     pub input_tokens: u64,
     pub search_units: Option<f64>,
+}
+
+impl Serialize for RerankingUsage {
+    /// PHP's `toArray()`: the base usage counts (reranking has no output tokens), then the
+    /// search units.
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeStruct;
+        let mut state = serializer.serialize_struct("RerankingUsage", 3)?;
+        state.serialize_field("input_tokens", &self.input_tokens)?;
+        state.serialize_field("output_tokens", &0)?;
+        state.serialize_field("search_units", &self.search_units)?;
+        state.end()
+    }
 }
 
 /// PHP's `RerankingResponse`: the documents, most relevant first.
