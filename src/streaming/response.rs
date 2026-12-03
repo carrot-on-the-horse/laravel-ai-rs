@@ -80,6 +80,8 @@ type CatchCallback = Box<dyn FnOnce(&Error) + Send>;
 /// holds the combined text, reasoning and usage.
 pub struct StreamableAgentResponse {
     pub invocation_id: String,
+    /// The conversation the stream is remembered in, for remembering agents.
+    pub conversation_id: Option<String>,
     pub events: Vec<StreamEvent>,
     pub text: Option<String>,
     pub reasoning: String,
@@ -107,6 +109,7 @@ impl StreamableAgentResponse {
     pub fn new(invocation_id: impl Into<String>, events: BoxStream<'static, Result<StreamEvent, Error>>, meta: Meta) -> Self {
         Self {
             invocation_id: invocation_id.into(),
+            conversation_id: None,
             events: Vec::new(),
             text: None,
             reasoning: String::new(),

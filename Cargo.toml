@@ -3,13 +3,20 @@ name = "laravel-ai-rs"
 version = "0.1.0"
 edition = "2024"
 
+[features]
+default = ["database-postgres"]
+# Conversation memory stores through Laravel's database, so one driver must be enabled.
+database-postgres = ["laravel-rust/database-postgres"]
+database-mysql = ["laravel-rust/database-mysql"]
+database-sqlite = ["laravel-rust/database-sqlite"]
+
 [dependencies]
 async-trait = "0.1.92"
 indexmap = "2.14.2"
 infer = "0.19.0"
 mime_guess = "2.0.5"
 base64 = "0.23.1"
-laravel-rust = { version = "0.1.4", default-features = false }
+laravel-rust = { version = "0.1.4", default-features = false, features = ["database"] }
 serde = { version = "1.0.229", features = ["derive"] }
 sha2 = "0.11.3"
 serde_json = { version = "1.0.154", features = ["preserve_order"] }
@@ -19,5 +26,13 @@ md-5 = "0.11"
 tokio = { version = "1.54.1", features = ["rt"] }
 
 [dev-dependencies]
+laravel-rust = { version = "0.1.4", default-features = false, features = ["database-sqlite"] }
 rand = "0.9"
 tokio = { version = "1.54.1", features = ["macros", "rt", "sync"] }
+
+# Over a hundred test binaries link the framework; full debug info would fill the disk.
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false

@@ -159,6 +159,8 @@ pub struct AgentResponse {
     pub conversation_id: Option<String>,
     pub user_message_id: Option<String>,
     pub assistant_message_id: Option<String>,
+    /// Who the conversation belongs to, when the turn was remembered.
+    pub conversation_participant: Option<crate::conversations::Participant>,
     pub response: TextResponse,
 }
 

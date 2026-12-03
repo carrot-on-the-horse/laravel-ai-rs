@@ -13,6 +13,18 @@ pub fn configure() -> ApplicationBuilder {
         })
 }
 
+/// An application with a fresh SQLite database holding the conversation tables.
+pub fn configure_with_database() -> ApplicationBuilder {
+    std::fs::create_dir_all(concat!(env!("CARGO_MANIFEST_DIR"), "/target/test-database")).unwrap();
+    configure()
+        .with_envs([("DB_CONNECTION", "sqlite"), ("DATABASE_URL", "sqlite://target/test-database/ai.sqlite?mode=rwc")])
+        .refresh_database()
+}
+
+pub fn create_with_database() -> Application {
+    configure_with_database().create()
+}
+
 pub fn create() -> Application {
     configure().create()
 }

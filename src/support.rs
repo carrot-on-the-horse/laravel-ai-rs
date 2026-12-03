@@ -111,17 +111,67 @@ pub(crate) async fn sleep(duration: std::time::Duration) {
 tokio::task_local! {
     /// PHP's `ParentInvocation`: the run and tool call an agent is being prompted from. It lives
     /// only for the tool call's future, so it never leaks into queued work or later prompts.
-    static PARENT_INVOCATION: (String, String);
+    static PARENT_INVOCATION: (String, Option<String>);
 }
 
 /// Run `future` as the tool call `tool_invocation_id` of run `invocation_id`.
-pub(crate) async fn within_parent_invocation<F: std::future::Future>(invocation_id: String, tool_invocation_id: String, future: F) -> F::Output {
+pub(crate) async fn within_parent_invocation<F: std::future::Future>(invocation_id: String, tool_invocation_id: Option<String>, future: F) -> F::Output {
     PARENT_INVOCATION.scope((invocation_id, tool_invocation_id), future).await
 }
 
 /// The `(invocation_id, tool_invocation_id)` an agent is being prompted from, if any.
 pub fn parent_invocation() -> (Option<String>, Option<String>) {
     PARENT_INVOCATION
-        .try_with(|(invocation, tool)| (Some(invocation.clone()), Some(tool.clone())))
+        .try_with(|(invocation, tool)| (Some(invocation.clone()), tool.clone()))
         .unwrap_or((None, None))
+}
+
+/// A version 7 UUID that sorts after every earlier one from this process, even within the same
+/// millisecond (PHP's `Str::uuid7()`, which conversation rows are ordered by).
+pub fn ordered_uuid() -> String {
+    use std::sync::Mutex;
+    use std::time::{SystemTime, UNIX_EPOCH};
+    static LAST: Mutex<(u64, u128)> = Mutex::new((0, 0));
+    const RANDOM_BITS: u32 = 74;
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0);
+    let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
+    let (millis, random) = if now > last.0 {
+        // Leave headroom above the starting point so same-millisecond increments don't overflow.
+        (now, ((u128::from(rand_u64()) << 64 | u128::from(rand_u64())) & ((1 << RANDOM_BITS) - 1)) >> 1)
+    } else if last.1 + 1 < (1 << RANDOM_BITS) {
+        (last.0, last.1 + 1)
+    } else {
+        (last.0 + 1, 0)
+    };
+    *last = (millis, random);
+    let rand_a = (random >> 62) as u16 & 0xfff;
+    let rand_b = random as u64 & ((1 << 62) - 1);
+    format!(
+        "{:08x}-{:04x}-7{:03x}-{:04x}-{:012x}",
+        (millis >> 16) as u32,
+        (millis & 0xffff) as u16,
+        rand_a,
+        0x8000 | (rand_b >> 48) as u16,
+        rand_b & 0xffff_ffff_ffff
+    )
+}
+
+/// PHP's `Str::limit($value, $limit)`, and with `preserve_words` its `preserveWords: true`.
+pub(crate) fn str_limit(value: &str, limit: usize, preserve_words: bool) -> String {
+    if value.chars().count() <= limit {
+        return value.to_string();
+    }
+    let cut: String = value.chars().take(limit).collect();
+    let trimmed = cut.trim_end();
+    if !preserve_words {
+        return format!("{trimmed}...");
+    }
+    if value.chars().nth(limit) == Some(' ') {
+        return format!("{trimmed}...");
+    }
+    // Drop the partial last word, as PHP's `preg_replace("/(.*)\s.*/", '$1', ...)` does.
+    match trimmed.rfind(char::is_whitespace) {
+        Some(index) => format!("{}...", &trimmed[..index]),
+        None => format!("{trimmed}..."),
+    }
 }

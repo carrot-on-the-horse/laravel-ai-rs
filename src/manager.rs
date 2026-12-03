@@ -47,6 +47,7 @@ pub struct AiState {
     sleep_fake: Mutex<Option<Vec<std::time::Duration>>>,
     reranking_fake: Mutex<Option<Arc<FakeRerankingGateway>>>,
     recorded_rerankings: Mutex<Vec<RerankingPrompt>>,
+    conversation_store: Mutex<Option<Arc<dyn crate::conversations::ConversationStore>>>,
 }
 
 #[derive(Clone)]
@@ -63,6 +64,14 @@ impl AiManager {
 
     fn state(&self) -> &AiState {
         self.config.section::<AiState>()
+    }
+
+    pub(crate) fn conversation_store(&self) -> Option<Arc<dyn crate::conversations::ConversationStore>> {
+        self.state().conversation_store.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    pub(crate) fn use_conversation_store(&self, store: Option<Arc<dyn crate::conversations::ConversationStore>>) {
+        *self.state().conversation_store.lock().unwrap_or_else(|e| e.into_inner()) = store;
     }
 
     pub fn config(&self) -> &AiConfig {

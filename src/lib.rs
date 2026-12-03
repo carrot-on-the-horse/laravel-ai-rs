@@ -1,10 +1,14 @@
 //! A test-first port of the Laravel AI SDK to Laravel for Rust.
 
+#[cfg(not(any(feature = "database-postgres", feature = "database-mysql", feature = "database-sqlite")))]
+compile_error!("laravel-ai-rs needs a database driver: enable `database-postgres`, `database-mysql` or `database-sqlite`.");
+
 pub mod agent;
 pub mod anonymous_agent;
 pub mod approvals;
 pub mod classification;
 pub mod config;
+pub mod conversations;
 mod drivers;
 pub mod audio;
 pub mod embeddings;

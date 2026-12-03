@@ -18,7 +18,8 @@ use crate::prompt::AgentPrompt;
 use crate::providers::Provider;
 use crate::responses::AgentResponse;
 use crate::responses::data::Meta;
-use crate::streaming::{StreamEvent, StreamableAgentResponse};
+use crate::conversations::remember::Remembering;
+use crate::streaming::{StreamEvent, StreamableAgentResponse, StreamedAgentResponse};
 use crate::Error;
 
 /// Methods every [`Agent`] gets: `prompt`, and `fake` with its assertions.
@@ -84,14 +85,20 @@ impl PendingAgentPrompt {
         let manager = AiManager::current();
         let providers = self.providers_and_models(&manager)?;
         let invocation_id = crate::support::uuid();
+        let remembering = Remembering::begin(&self.agent).await?;
         let attempts = providers.len();
         let mut last_error = None;
         for (index, (name, model)) in providers.into_iter().enumerate() {
             let prompt = self.agent_prompt(&manager, &name, model, &invocation_id)?;
             let will_retry = index + 1 < attempts;
             let (provider, model) = (prompt.provider.clone(), prompt.model.clone());
-            match run_prompt(&manager, prompt, will_retry).await {
-                Ok(response) => return Ok(response),
+            match run_prompt(&manager, prompt.clone(), will_retry).await {
+                Ok(mut response) => {
+                    if let Some(remembering) = &remembering {
+                        remembering.finish(&prompt, &mut response).await?;
+                    }
+                    return Ok(response);
+                }
                 Err(error) if error.is_failoverable() && will_retry => {
                     crate::events::dispatch(crate::events::AgentFailedOver {
                         invocation_id: invocation_id.clone(),
@@ -153,6 +160,7 @@ impl PendingAgentPrompt {
             invocation_id: invocation_id.to_string(),
             parent_invocation_id,
             parent_tool_invocation_id,
+            approval_decisions: None,
         })
     }
 }
@@ -201,6 +209,9 @@ impl PendingAgentStream {
             prompts.push(pending.agent_prompt(&manager, &name, model, &invocation_id)?);
         }
         let meta = Meta::new(prompts[0].provider.name(), prompts[0].model.clone());
+        let remembering = Remembering::begin(&pending.agent).await?;
+        let conversation_id = remembering.as_ref().and_then(Remembering::conversation_id);
+        let streamed_invocation_id = invocation_id.clone();
 
         let events = try_stream! {
             let attempts = prompts.len();
@@ -212,12 +223,16 @@ impl PendingAgentStream {
                 let mut yielded = false;
                 let mut failed_over = false;
                 let mut text = String::new();
+                let mut collected = Vec::new();
                 while let Some(event) = events.next().await {
                     match event {
                         Ok(event) => {
                             yielded = true;
                             if let StreamEvent::TextDelta(delta) = &event {
                                 text.push_str(&delta.delta);
+                            }
+                            if remembering.is_some() {
+                                collected.push(event.clone());
                             }
                             yield event;
                         }
@@ -241,13 +256,20 @@ impl PendingAgentStream {
                     }
                 }
                 if !failed_over {
+                    if let Some(remembering) = &remembering {
+                        let meta = Meta::new(prompt.provider.name(), prompt.model.clone());
+                        let mut streamed = StreamedAgentResponse::new(streamed_invocation_id.clone(), collected, meta);
+                        remembering.finish(&prompt, &mut streamed.response).await?;
+                    }
                     dispatch(AgentStreamed { invocation_id: prompt.invocation_id.clone(), prompt, text }).await?;
                     break;
                 }
             }
         };
 
-        Ok(StreamableAgentResponse::new(invocation_id, events.boxed(), meta))
+        let mut response = StreamableAgentResponse::new(invocation_id, events.boxed(), meta);
+        response.conversation_id = conversation_id;
+        Ok(response)
     }
 }
 
@@ -261,7 +283,11 @@ impl IntoFuture for PendingAgentStream {
 }
 
 fn prompt_messages(prompt: &AgentPrompt) -> Vec<Message> {
-    let mut messages: Vec<Message> = prompt.agent.messages();
+    // A remembering agent sends its stored conversation instead (PHP's trait overrides `messages()`)...
+    let mut messages: Vec<Message> = match prompt.agent.conversation() {
+        Some(conversation) => conversation.history(),
+        None => prompt.agent.messages(),
+    };
     messages.push(Message::User(UserMessage { content: prompt.prompt.clone(), attachments: prompt.attachments.clone() }));
     messages
 }

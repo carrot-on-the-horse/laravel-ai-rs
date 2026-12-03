@@ -84,6 +84,18 @@ pub trait Agent: Send + Sync + 'static {
         std::any::TypeId::of::<Self>()
     }
 
+    /// The name stored with remembered messages (PHP stores the agent's class). Override it to
+    /// keep reading conversations a PHP application stored, such as `App\Ai\Agents\Support`.
+    fn stored_name(&self) -> String {
+        std::any::type_name::<Self>().to_string()
+    }
+
+    /// The conversation this agent remembers (PHP's `RemembersConversations`). Return
+    /// `Some(&self.conversation)` from an agent holding a [`crate::conversations::Conversation`].
+    fn conversation(&self) -> Option<&crate::conversations::Conversation> {
+        None
+    }
+
     /// `Conversational::messages()`: prior conversation to send before the prompt.
     fn messages(&self) -> Vec<Message> {
         Vec::new()
@@ -235,6 +247,12 @@ impl<A: Agent> Agent for Configured<A> {
     }
     fn agent_type_id(&self) -> std::any::TypeId {
         self.inner.agent_type_id()
+    }
+    fn stored_name(&self) -> String {
+        self.inner.stored_name()
+    }
+    fn conversation(&self) -> Option<&crate::conversations::Conversation> {
+        self.inner.conversation()
     }
     fn messages(&self) -> Vec<Message> {
         self.inner.messages()

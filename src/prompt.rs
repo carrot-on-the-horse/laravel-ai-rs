@@ -19,6 +19,8 @@ pub struct AgentPrompt {
     pub parent_invocation_id: Option<String>,
     /// The tool call this agent was prompted from (PHP's `parentToolInvocationId`).
     pub parent_tool_invocation_id: Option<String>,
+    /// The approval decisions this prompt resumes a paused turn with.
+    pub approval_decisions: Option<crate::approvals::Decisions>,
 }
 
 impl std::fmt::Debug for AgentPrompt {
@@ -39,6 +41,10 @@ impl AgentPrompt {
     }
 
     /// PHP's `$prompt->contains($text)`.
+    pub fn has_approval_decisions(&self) -> bool {
+        self.approval_decisions.is_some()
+    }
+
     pub fn contains(&self, text: &str) -> bool {
         self.prompt.contains(text)
     }

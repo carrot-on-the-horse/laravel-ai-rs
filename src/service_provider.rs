@@ -16,5 +16,8 @@ impl ServiceProvider for AiServiceProvider {
         config.set(AiState::default());
     }
 
-    fn register(&self, _app: &mut Registrar) {}
+    fn register(&self, app: &mut Registrar) {
+        // The conversation tables, run alongside the application's own migrations...
+        app.migrations().add(laravel::db::migrations!("database/migrations"));
+    }
 }

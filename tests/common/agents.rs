@@ -510,3 +510,20 @@ impl Agent for ThrowingToolAgent {
         vec![Arc::new(super::tools::FixedNumberGenerator { throws_exception: true })]
     }
 }
+
+/// tests/Fixtures/Agents/RememberingAssistantAgent.php
+#[derive(Default)]
+#[allow(dead_code)]
+pub struct RememberingAssistantAgent {
+    pub conversation: laravel_ai_rs::conversations::Conversation,
+}
+
+impl Agent for RememberingAssistantAgent {
+    fn instructions(&self) -> String {
+        AssistantAgent.instructions()
+    }
+
+    fn conversation(&self) -> Option<&laravel_ai_rs::conversations::Conversation> {
+        Some(&self.conversation)
+    }
+}

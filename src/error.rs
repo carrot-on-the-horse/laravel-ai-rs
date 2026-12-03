@@ -46,6 +46,16 @@ pub enum Error {
     /// could not be sent.
     #[error(transparent)]
     Request(#[from] laravel::http::client::Error),
+    /// PHP's `ApprovalMismatchException`: approval decisions that don't match the pending tool
+    /// calls, with the approvals that actually are pending. It renders as a `409`.
+    #[error("{message}")]
+    ApprovalMismatch { message: String, pending: Vec<crate::approvals::PendingApproval> },
+}
+
+impl From<laravel::Error> for Error {
+    fn from(error: laravel::Error) -> Self {
+        Error::Laravel(error)
+    }
 }
 
 impl Error {

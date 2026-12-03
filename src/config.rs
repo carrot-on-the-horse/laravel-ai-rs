@@ -19,6 +19,32 @@ pub struct AiConfig {
     pub remote_files: RemoteFiles,
     /// `ai.caching`.
     pub caching: Caching,
+    /// `ai.conversations`: where remembered conversations are stored.
+    pub conversations: Conversations,
+}
+
+/// `ai.conversations`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Conversations {
+    /// The database connection, or the default connection when `None`.
+    pub connection: Option<String>,
+    /// Whether a new conversation's title is written by a model, or cut from the first prompt.
+    pub generate_title: bool,
+    /// The table holding one row per conversation.
+    pub conversations_table: String,
+    /// The table holding each conversation's messages.
+    pub messages_table: String,
+}
+
+impl Default for Conversations {
+    fn default() -> Self {
+        Self {
+            connection: None,
+            generate_title: true,
+            conversations_table: "agent_conversations".into(),
+            messages_table: "agent_conversation_messages".into(),
+        }
+    }
 }
 
 /// `ai.caching`.
@@ -122,6 +148,7 @@ impl AiConfig {
             providers,
             remote_files: RemoteFiles::default(),
             caching: Caching::default(),
+            conversations: Conversations::default(),
         }
     }
 

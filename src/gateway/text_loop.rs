@@ -574,7 +574,7 @@ async fn tool_result_for(
     let request = ToolRequest::new(call.arguments.clone()).with_ids(Some(call.id.clone()), Some(tool_invocation_id.clone()));
     let handled = match context {
         Some(context) => {
-            crate::support::within_parent_invocation(context.invocation_id.clone(), tool_invocation_id.clone(), tool.handle(request)).await
+            crate::support::within_parent_invocation(context.invocation_id.clone(), Some(tool_invocation_id.clone()), tool.handle(request)).await
         }
         None => tool.handle(request).await,
     };
