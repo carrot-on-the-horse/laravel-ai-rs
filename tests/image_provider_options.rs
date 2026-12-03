@@ -1,6 +1,8 @@
 //! Ported from tests/Feature/ImageProviderOptionsTest.php.
 //!
-//! Not ported: the queued image cases, which come with the queue port.
+//! Skipped: "closure provider options survive queue serialization round-trip". A Rust closure
+//! can't be serialized, so a queued generation keeps only flat provider options; closure
+//! options are dropped when the job is queued.
 
 mod common;
 
@@ -78,4 +80,13 @@ async fn closure_provider_options_receive_the_resolved_image_provider(_app: Appl
 
     assert_eq!(*seen.lock().unwrap(), ["openai"]);
     assert!(bodies(&http).iter().any(|body| body["background"] == "transparent"));
+}
+
+#[laravel::test(app = app)]
+async fn flat_provider_options_are_recorded_on_the_queued_image_prompt_fake(_app: Application) {
+    Image::fake(());
+
+    Image::of("A red apple").with_provider_options(json!({"background": "transparent"})).provider("openai").queue().await.unwrap();
+
+    Image::assert_queued(|prompt| Value::Object(prompt.provider_options.clone()) == json!({"background": "transparent"}));
 }
