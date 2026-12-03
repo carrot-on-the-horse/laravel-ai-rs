@@ -11,7 +11,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
 
 use laravel::http::UploadedFile;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
 use crate::agent::ProviderSelection;
@@ -22,6 +22,7 @@ use crate::providers::Provider;
 use crate::responses::RawResponse;
 use crate::responses::data::{Meta, TextUsage};
 use crate::Error;
+use crate::queued_generation::{QueuedGenerationResponse, generation_job};
 
 /// PHP's `TranscriptionSegment`.
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
@@ -211,6 +212,27 @@ impl Transcription {
     pub fn assert_nothing_generated() {
         assert!(Self::recorded().is_empty(), "Unexpected transcription generations were recorded.");
     }
+
+    /// The prompts a faked `queue()` recorded.
+    #[track_caller]
+    pub fn queued() -> Vec<QueuedTranscriptionPrompt> {
+        AiManager::current().transcriptions_fake().map(|fake| fake.queued()).unwrap_or_default()
+    }
+
+    #[track_caller]
+    pub fn assert_queued(callback: impl Fn(&QueuedTranscriptionPrompt) -> bool) {
+        assert!(Self::queued().iter().any(callback), "An expected queued transcription generation was not recorded.");
+    }
+
+    #[track_caller]
+    pub fn assert_not_queued(callback: impl Fn(&QueuedTranscriptionPrompt) -> bool) {
+        assert!(!Self::queued().iter().any(callback), "An unexpected queued transcription generation was recorded.");
+    }
+
+    #[track_caller]
+    pub fn assert_nothing_queued() {
+        assert!(Self::queued().is_empty(), "Unexpected queued transcription generations were recorded.");
+    }
 }
 
 /// PHP's `PendingTranscriptionGeneration`: configure, then `.generate().await`.
@@ -289,6 +311,26 @@ impl PendingTranscriptionGeneration {
     pub fn with_headers_using(mut self, resolve: impl Fn(&Provider) -> Option<Value> + Send + Sync + 'static) -> Self {
         self.headers = ForProvider::Resolved(Arc::new(resolve));
         self
+    }
+
+    /// PHP's `queue()`: transcribe on the queue. Await the result to dispatch it. Only local
+    /// audio or audio stored on a disk may be queued.
+    pub fn queue(self) -> QueuedGenerationResponse<GenerateTranscription> {
+        if !matches!(self.audio.source, FileSource::Local { .. } | FileSource::Stored { .. }) {
+            return QueuedGenerationResponse::new(Err(Error::Logic(
+                "Only local audio or audio stored on a filesystem disk may be attachments for queued transcription generations.".into(),
+            )));
+        }
+        QueuedGenerationResponse::new(Ok(GenerateTranscription::new(QueuedTranscriptionRequest {
+            audio: self.audio.to_value(),
+            language: self.language.clone(),
+            diarize: self.diarize,
+            timeout: self.timeout,
+            provider: self.provider.clone(),
+            model: self.model.clone(),
+            provider_options: self.provider_options.queueable(),
+            headers: self.headers.queueable(),
+        })))
     }
 
     pub async fn generate(self) -> Result<TranscriptionResponse, Error> {
@@ -467,14 +509,24 @@ impl From<FakeTranscriptionResponse> for FakeTranscriptionResponses {
 
 /// PHP's `FakeTranscriptionGateway`.
 pub struct FakeTranscriptionGateway {
+    queued: std::sync::Mutex<Vec<QueuedTranscriptionPrompt>>,
     responses: FakeTranscriptionResponses,
     index: AtomicUsize,
     prevent_stray: AtomicBool,
 }
 
 impl FakeTranscriptionGateway {
+    /// The prompts `queue()` recorded while this fake was active.
+    pub fn queued(&self) -> Vec<QueuedTranscriptionPrompt> {
+        self.queued.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    pub(crate) fn record_queued(&self, prompt: QueuedTranscriptionPrompt) {
+        self.queued.lock().unwrap_or_else(|e| e.into_inner()).push(prompt);
+    }
+
     pub fn new(responses: FakeTranscriptionResponses) -> Self {
-        Self { responses, index: AtomicUsize::new(0), prevent_stray: AtomicBool::new(false) }
+        Self { responses, index: AtomicUsize::new(0), prevent_stray: AtomicBool::new(false), queued: Default::default() }
     }
 
     pub fn prevent_stray_transcriptions(&self) -> &Self {
@@ -525,3 +577,75 @@ mod tests {
         assert_eq!(timestamp_to_seconds("1:2:3:4"), 0.0);
     }
 }
+
+/// PHP's `QueuedTranscriptionPrompt`: what a faked `queue()` records.
+#[derive(Debug, Clone)]
+pub struct QueuedTranscriptionPrompt {
+    pub audio: File,
+    pub language: Option<String>,
+    pub diarize: bool,
+    pub provider: Option<ProviderSelection>,
+    pub model: Option<String>,
+    pub timeout: u64,
+    pub provider_options: Map<String, Value>,
+}
+
+impl QueuedTranscriptionPrompt {
+    pub fn is_diarized(&self) -> bool {
+        self.diarize
+    }
+}
+
+/// What a [`GenerateTranscription`] job stores.
+#[doc(hidden)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct QueuedTranscriptionRequest {
+    audio: Value,
+    language: Option<String>,
+    diarize: bool,
+    timeout: u64,
+    provider: Option<ProviderSelection>,
+    model: Option<String>,
+    provider_options: Map<String, Value>,
+    headers: Map<String, Value>,
+}
+
+impl QueuedTranscriptionRequest {
+    fn audio(&self) -> Result<File, Error> {
+        File::from_value(&self.audio)?.ok_or_else(|| Error::invalid("The queued audio could not be restored."))
+    }
+
+    async fn generate(self) -> Result<TranscriptionResponse, Error> {
+        let mut pending = PendingTranscriptionGeneration::new(self.audio()?);
+        pending.language = self.language;
+        pending.diarize = self.diarize;
+        pending.timeout = self.timeout;
+        pending.provider = self.provider;
+        pending.model = self.model;
+        pending.provider_options = ForProvider::Fixed(self.provider_options);
+        pending.headers = ForProvider::Fixed(self.headers);
+        pending.generate().await
+    }
+
+    fn record_if_faked(&self) {
+        if let (Some(fake), Ok(audio)) = (AiManager::current().transcriptions_fake(), self.audio()) {
+            fake.record_queued(QueuedTranscriptionPrompt {
+                audio,
+                language: self.language.clone(),
+                diarize: self.diarize,
+                provider: self.provider.clone(),
+                model: self.model.clone(),
+                timeout: self.timeout,
+                provider_options: self.provider_options.clone(),
+            });
+        }
+    }
+}
+
+generation_job!(
+    /// The job `queue()` dispatches: transcribes the audio (PHP's `GenerateTranscription`).
+    GenerateTranscription,
+    QueuedTranscriptionRequest,
+    TranscriptionResponse,
+    "laravel_ai.generate_transcription"
+);

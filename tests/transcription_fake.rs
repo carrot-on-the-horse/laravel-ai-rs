@@ -1,14 +1,20 @@
 //! Ported from tests/Feature/TranscriptionFakeTest.php.
 //!
-//! Not ported: the queued transcription cases, which come with the queue port.
+//! PHP's `Queue::fake()` is `laravel::queue::fake()`, and a queued generation is dispatched when
+//! the value `queue()` returns is awaited. PHP's `$prompt->audio->path` is the path in the
+//! audio's `to_value()`.
 
 mod common;
 
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 
 use laravel::testing::prelude::*;
 use laravel_ai_rs::responses::data::Meta;
-use laravel_ai_rs::transcription::{FakeTranscriptionResponse, TranscriptionResponse, TranscriptionSegment, TranscriptionUsage};
+use laravel_ai_rs::agent::ProviderSelection;
+use laravel_ai_rs::transcription::{
+    FakeTranscriptionResponse, GenerateTranscription, QueuedTranscriptionPrompt, TranscriptionResponse, TranscriptionSegment, TranscriptionUsage,
+};
 use laravel_ai_rs::{Error, Lab, Transcription};
 use serde_json::json;
 
@@ -141,4 +147,103 @@ async fn transcription_can_have_timeouts(_app: Application) {
     Transcription::of(base64("audio")).timeout(60).generate().await.unwrap();
 
     Transcription::assert_generated(|prompt| prompt.timeout == 60);
+}
+
+fn audio_path(prompt: &QueuedTranscriptionPrompt) -> String {
+    prompt.audio.to_value()["path"].as_str().unwrap_or_default().to_string()
+}
+
+#[laravel::test(app = common::create)]
+async fn queued_transcriptions_can_be_faked(_app: Application) {
+    Transcription::fake(());
+
+    Transcription::from_path("/path/to/audio.mp3").queue().await.unwrap();
+
+    Transcription::assert_queued(|prompt| audio_path(prompt) == "/path/to/audio.mp3");
+    Transcription::assert_not_queued(|prompt| audio_path(prompt) == "/path/to/other.mp3");
+
+    Transcription::assert_queued(|prompt| audio_path(prompt) == "/path/to/audio.mp3");
+
+    Transcription::assert_not_queued(|prompt| audio_path(prompt) == "/path/to/other.mp3");
+}
+
+#[laravel::test(app = common::create)]
+async fn queued_transcriptions_can_be_faked_and_then_callback_is_executed(_app: Application) {
+    Transcription::fake(vec!["Some transcription text"]);
+    let received: Arc<Mutex<Option<TranscriptionResponse>>> = Arc::default();
+    let slot = received.clone();
+
+    Transcription::from_path("/path/to/audio.mp3")
+        .queue()
+        .then(move |response| *slot.lock().unwrap() = Some(response.clone()))
+        .await
+        .unwrap();
+
+    Transcription::assert_queued(|prompt| audio_path(prompt) == "/path/to/audio.mp3");
+
+    let response = received.lock().unwrap().take().expect("then() callback was never invoked");
+    assert_eq!(response.text, "Some transcription text");
+}
+
+#[laravel::test(app = common::create)]
+async fn queued_transcriptions_can_be_faked_and_then_callback_is_not_executed_if_queue_is_faked(_app: Application) {
+    Transcription::fake(vec!["Some transcription text"]);
+    let queue = laravel::queue::fake();
+    let received: Arc<Mutex<Option<TranscriptionResponse>>> = Arc::default();
+    let slot = received.clone();
+
+    Transcription::from_path("/path/to/audio.mp3")
+        .queue()
+        .then(move |response| *slot.lock().unwrap() = Some(response.clone()))
+        .await
+        .unwrap();
+
+    Transcription::assert_queued(|prompt| audio_path(prompt) == "/path/to/audio.mp3");
+
+    assert!(received.lock().unwrap().is_none());
+
+    queue.assert_pushed::<GenerateTranscription>();
+}
+
+#[laravel::test(app = common::create)]
+async fn can_assert_no_transcriptions_were_queued(_app: Application) {
+    Transcription::fake(());
+
+    Transcription::assert_nothing_queued();
+}
+
+#[laravel::test(app = common::create)]
+async fn queued_transcription_accepts_ai_provider_enum(_app: Application) {
+    Transcription::fake(());
+
+    Transcription::from_path("/path/to/audio.mp3").provider(Lab::ElevenLabs).queue().await.unwrap();
+
+    Transcription::assert_queued(|prompt| prompt.provider == Some(ProviderSelection::from(Lab::ElevenLabs)));
+}
+
+#[laravel::test(app = common::create)]
+async fn queued_transcription_language_and_diarize_are_recorded(_app: Application) {
+    Transcription::fake(());
+
+    Transcription::from_path("/path/to/audio.mp3").language("es").diarize().queue().await.unwrap();
+
+    Transcription::assert_queued(|prompt| prompt.language.as_deref() == Some("es") && prompt.is_diarized());
+}
+
+#[laravel::test(app = common::create)]
+async fn queued_transcription_provider_options_are_recorded(_app: Application) {
+    Transcription::fake(());
+
+    Transcription::from_path("/path/to/audio.mp3").with_provider_options(json!({"prompt": "Laravel Forge and Vapor"})).queue().await.unwrap();
+
+    Transcription::assert_queued(|prompt| prompt.provider_options.get("prompt") == Some(&json!("Laravel Forge and Vapor")));
+}
+
+#[laravel::test(app = common::create)]
+async fn queued_transcription_timeout_is_recorded(_app: Application) {
+    Transcription::fake(());
+
+    Transcription::from_path("/path/to/audio.mp3").timeout(90).queue().await.unwrap();
+
+    Transcription::assert_queued(|prompt| prompt.timeout == 90);
 }
