@@ -50,6 +50,9 @@ pub enum Error {
     /// calls, with the approvals that actually are pending. It renders as a `409`.
     #[error("{message}")]
     ApprovalMismatch { message: String, pending: Vec<crate::approvals::PendingApproval> },
+    /// PHP's `ToolExecutionException`: a tool's own handler failed, with the handler's message.
+    #[error("{0}")]
+    ToolExecution(String),
     /// A run paused for tool approval, but the agent keeps no history to resume it from.
     #[error("Tool approval requires a conversational agent so pending tool calls can be resumed from history.")]
     ApprovalNotResumable,

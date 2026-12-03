@@ -701,33 +701,50 @@ async fn execute_tool(
     context: Option<&RunContext>,
 ) -> Result<ToolResult, Error> {
     let call = &ToolCall { arguments: arguments.clone(), ..call.clone() };
+    match invoke_tool(tool, &call.arguments, Some(&call.id), context).await {
+        Ok(output) => Ok(result(call, Value::String(output), false)),
+        Err(Error::ToolExecution(message)) => Ok(failed(call, format!("The tool call failed: {message}"))),
+        Err(error) => Err(error),
+    }
+}
+
+/// PHP's `InvokesTools::executeTool()`: run `tool` with `arguments`, reporting `InvokingTool`
+/// and then `ToolInvoked` or `ToolFailed` through `context`, with no events when there is none.
+/// Any agent prompted while the tool runs is a child of this tool call. Only the handler can
+/// fail the call: its error is reported and returned as [`Error::ToolExecution`], while an error
+/// from a listener is returned as it is and never reported as a tool failure.
+pub async fn invoke_tool(
+    tool: &Arc<dyn Tool>,
+    arguments: &Map<String, Value>,
+    tool_call_id: Option<&str>,
+    context: Option<&RunContext>,
+) -> Result<String, Error> {
     let tool_invocation_id = crate::support::uuid();
     if let Some(context) = context {
-        context.invoking_tool(tool, &call.arguments, &tool_invocation_id).await?;
+        context.invoking_tool(tool, arguments, &tool_invocation_id).await?;
     }
     let started = Instant::now();
-    let request = ToolRequest::new(call.arguments.clone()).with_ids(Some(call.id.clone()), Some(tool_invocation_id.clone()));
+    let request = ToolRequest::new(arguments.clone()).with_ids(tool_call_id.map(str::to_string), Some(tool_invocation_id.clone()));
     let handled = match context {
         Some(context) => {
             crate::support::within_parent_invocation(context.invocation_id.clone(), Some(tool_invocation_id.clone()), tool.handle(request)).await
         }
         None => tool.handle(request).await,
     };
-    Ok(match handled {
+    match handled {
         Ok(output) => {
-            let output = Value::String(output);
             if let Some(context) = context {
-                context.tool_invoked(tool, &call.arguments, &output, &tool_invocation_id, elapsed_ms(started)).await?;
+                context.tool_invoked(tool, arguments, &Value::String(output.clone()), &tool_invocation_id, elapsed_ms(started)).await?;
             }
-            result(call, output, false)
+            Ok(output)
         }
         Err(error) => {
             if let Some(context) = context {
-                context.tool_failed(tool, &call.arguments, &error.0, &tool_invocation_id, elapsed_ms(started)).await?;
+                context.tool_failed(tool, arguments, &error.0, &tool_invocation_id, elapsed_ms(started)).await?;
             }
-            failed(call, format!("The tool call failed: {}", error.0))
+            Err(Error::ToolExecution(error.0))
         }
-    })
+    }
 }
 
 fn result(call: &ToolCall, value: Value, failed: bool) -> ToolResult {
