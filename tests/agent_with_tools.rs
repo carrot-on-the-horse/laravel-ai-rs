@@ -4,10 +4,6 @@
 //! `AgentExt::with_tools_from`. An agent is moved into the prompt it sends, so "runtime tools
 //! persist across invocations of the same instance" prompts clones of one configured agent.
 //!
-//! The two approval tests build their history from a Vercel UI chat in PHP; the Vercel chat isn't
-//! ported, so they send the history it yields (the user message, then the assistant's tool call)
-//! with `with_messages` and resume it with the decisions it carries.
-//!
 //! Skipped: "an agent with skills receives the load skill tool" and "an agent declaring a load
 //! skill tool has its skills merged into it with a warning": skills and the `LoadSkill` tool
 //! are not ported yet.
@@ -20,9 +16,9 @@ use common::agents::{AssistantAgent, NamedToolAgent};
 use common::tools::{ApprovableNumberGenerator, FixedNumberGenerator, NamedTool};
 use laravel::http::client;
 use laravel::testing::prelude::*;
-use laravel_ai_rs::approvals::Decisions;
 use laravel_ai_rs::gateway::fake::FakeResponse;
-use laravel_ai_rs::messages::Message;
+use laravel_ai_rs::vercel::{Chat, Vercel};
+use laravel_ai_rs::approvals::Decisions;
 use laravel_ai_rs::middleware::{Next, PendingStep, middleware};
 use laravel_ai_rs::prompt::AgentPrompt;
 use laravel_ai_rs::responses::data::ToolCall;
@@ -58,12 +54,14 @@ fn anthropic_text(text: &str) -> client::FakeResponse {
 }
 
 /// The history `Vercel::chat()` yields for a turn whose `tool` call was approved.
-fn approved_chat_history(tool: &str) -> Vec<Message> {
-    vec![Message::user("Generate a number"), Message::assistant_with_tool_calls("", vec![ToolCall::new("toolu_1", tool, Map::new())])]
-}
-
-fn approved() -> Decisions {
-    Decisions::new([("toolu_1", true)]).unwrap()
+/// A `useChat` resume approving the assistant's `toolu_1` call of `tool`.
+fn approved_chat(tool: &str) -> Chat {
+    Vercel::chat([
+        json!({"id": "m1", "role": "user", "parts": [{"type": "text", "text": "Generate a number"}]}),
+        json!({"id": "m2", "role": "assistant", "parts": [
+            {"type": format!("tool-{tool}"), "toolCallId": "toolu_1", "state": "approval-responded", "input": [], "approval": {"id": "toolu_1", "approved": true}},
+        ]}),
+    ])
 }
 
 #[laravel::test(app = app)]
@@ -140,19 +138,21 @@ async fn a_paused_approval_resumes_only_when_the_runtime_tools_are_re_applied(_a
     ApprovableNumberGenerator::reset();
     let _http = client::fake().with("api.anthropic.com/*", anthropic_text("The number is 72019."));
 
+    let chat = approved_chat("ApprovableNumberGenerator");
+
     let without_tools = AssistantAgent
-        .with_messages(approved_chat_history("ApprovableNumberGenerator"))
+        .with_messages(chat.history())
         .unwrap()
-        .prompt(approved())
+        .prompt(&chat)
         .provider("anthropic")
         .await;
     assert!(matches!(without_tools, Err(Error::NoSuchTool(_))), "{without_tools:?}");
 
     let response = AssistantAgent
         .with_tools([Arc::new(ApprovableNumberGenerator) as Arc<dyn Tool>])
-        .with_messages(approved_chat_history("ApprovableNumberGenerator"))
+        .with_messages(chat.history())
         .unwrap()
-        .prompt(approved())
+        .prompt(&chat)
         .provider("anthropic")
         .await
         .unwrap();
@@ -164,12 +164,13 @@ async fn a_paused_approval_resumes_only_when_the_runtime_tools_are_re_applied(_a
 #[laravel::test(app = app)]
 async fn an_ungated_tool_call_in_the_resumed_history_is_settled_instead_of_executed(_app: Application) {
     let http = client::fake().with("api.anthropic.com/*", anthropic_text("Done."));
+    let chat = approved_chat("FixedNumberGenerator");
 
     AssistantAgent
         .with_tools([Arc::new(FixedNumberGenerator { throws_exception: true }) as Arc<dyn Tool>])
-        .with_messages(approved_chat_history("FixedNumberGenerator"))
+        .with_messages(chat.history())
         .unwrap()
-        .prompt(approved())
+        .prompt(&chat)
         .provider("anthropic")
         .await
         .unwrap();
@@ -218,7 +219,7 @@ async fn a_resume_prompt_keeps_its_tools_when_middleware_attempts_a_swap(_app: A
         invocation_id: "test".into(),
         parent_invocation_id: None,
         parent_tool_invocation_id: None,
-        approval_decisions: Some(approved()),
+        approval_decisions: Some(Decisions::new([("toolu_1", true)]).unwrap()),
         messages: None,
         tools: Some(vec![Arc::new(ApprovableNumberGenerator)]),
     };
