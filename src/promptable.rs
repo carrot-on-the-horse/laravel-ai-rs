@@ -456,6 +456,11 @@ impl PendingAgentStream {
                 let mut text = String::new();
                 let mut collected = Vec::new();
                 while let Some(event) = events.next().await {
+                    // A pause the agent can't resume fails before it reaches the client...
+                    let event = match event {
+                        Ok(StreamEvent::ToolApprovalRequest(_)) if !resumable(&prompt) => Err(Error::ApprovalNotResumable),
+                        other => other,
+                    };
                     match event {
                         Ok(event) => {
                             yielded = true;

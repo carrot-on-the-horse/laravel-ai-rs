@@ -260,3 +260,35 @@ impl Tool for RateLimitedNumberGenerator {
         Err(ToolError::new("Rate limited while running the tool."))
     }
 }
+
+thread_local! {
+    static SIDE_EFFECTS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// tests/Fixtures/Tools/SideEffectRecorder.php. PHP's static counter is per thread here.
+#[derive(Default)]
+#[allow(dead_code)]
+pub struct SideEffectRecorder;
+
+#[allow(dead_code)]
+impl SideEffectRecorder {
+    pub fn invocations() -> usize {
+        SIDE_EFFECTS.with(std::cell::Cell::get)
+    }
+
+    pub fn reset() {
+        SIDE_EFFECTS.with(|c| c.set(0));
+    }
+}
+
+#[async_trait::async_trait]
+impl Tool for SideEffectRecorder {
+    fn description(&self) -> String {
+        "Records an irreversible side effect.".into()
+    }
+
+    async fn handle(&self, _request: ToolRequest) -> Result<String, ToolError> {
+        SIDE_EFFECTS.with(|c| c.set(c.get() + 1));
+        Ok("recorded".into())
+    }
+}

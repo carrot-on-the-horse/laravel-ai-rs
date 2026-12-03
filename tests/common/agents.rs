@@ -781,3 +781,33 @@ impl Agent for RememberingThrowingApprovableAgent {
         vec![Arc::new(super::tools::ThrowingApprovableGenerator)]
     }
 }
+
+/// tests/Fixtures/Agents/StatelessApprovableAgent.php
+#[derive(Default)]
+#[allow(dead_code)]
+pub struct StatelessApprovableAgent;
+
+impl Agent for StatelessApprovableAgent {
+    fn instructions(&self) -> String {
+        "You generate numbers on request.".into()
+    }
+
+    fn tools(&self) -> Vec<Arc<dyn Tool>> {
+        vec![Arc::new(ApprovableNumberGenerator)]
+    }
+}
+
+/// tests/Fixtures/Agents/StatelessMixedToolsAgent.php
+#[derive(Default)]
+#[allow(dead_code)]
+pub struct StatelessMixedToolsAgent;
+
+impl Agent for StatelessMixedToolsAgent {
+    fn instructions(&self) -> String {
+        "You record side effects and generate numbers on request.".into()
+    }
+
+    fn tools(&self) -> Vec<Arc<dyn Tool>> {
+        vec![Arc::new(super::tools::SideEffectRecorder), Arc::new(ApprovableNumberGenerator)]
+    }
+}

@@ -17,5 +17,6 @@ mod reasoning;
 mod request_mapping;
 mod streaming;
 mod tool_call_loop;
+mod tool_approval_guard;
 mod tool_mapping;
 mod tool_search;
