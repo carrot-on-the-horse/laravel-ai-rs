@@ -357,7 +357,8 @@ async fn remote_and_stored_images_are_downloaded_and_labelled_in_the_state_by_at
 #[laravel::test(app = app)]
 async fn image_references_follow_the_shape_of_the_state(_app: Application) {
     type Expected = fn(&[String]) -> Value;
-    let cases: [(Value, Vec<(Option<&str>, File)>, Expected); 3] = [
+    type Case<'a> = (Value, Vec<(Option<&'a str>, File)>, Expected);
+    let cases: [Case; 3] = [
         // Unnamed images under images in a structured state.
         (json!({"subject": "Broken lamp"}), vec![(None, png("a"))], |r| json!({"subject": "Broken lamp", "images": [r[0]]})),
         // Named and unnamed images in a structured state.
