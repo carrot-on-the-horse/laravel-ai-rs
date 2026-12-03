@@ -16,6 +16,7 @@ pub mod ollama;
 pub mod openai;
 pub mod openai_compatible;
 pub mod openrouter;
+pub mod open_responses;
 pub mod options;
 mod structured;
 pub mod approvals;

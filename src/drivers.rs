@@ -21,6 +21,7 @@ pub(crate) fn text_gateway(driver: &str, _settings: &Map<String, Value>) -> Opti
         "openai-compatible" => Some(Arc::new(crate::gateway::openai_compatible::OpenAiCompatibleGateway::new())),
         "azure" => Some(Arc::new(crate::gateway::azure::AzureOpenAiGateway::new())),
         "openrouter" => Some(Arc::new(crate::gateway::openrouter::OpenRouterGateway::new())),
+        "open-responses" => Some(Arc::new(crate::gateway::open_responses::OpenResponsesGateway::new())),
         _ => None,
     }
 }

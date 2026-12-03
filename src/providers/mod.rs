@@ -295,6 +295,11 @@ impl Provider {
         if let Some(model) = self.config.get("models").and_then(|m| m.pointer(&format!("/text/{kind}"))).and_then(Value::as_str) {
             return model.to_string();
         }
+        // Open Responses servers have no known models: the cheapest and smartest fall back to the
+        // configured default, which is required (the gateway rejects an empty model).
+        if self.driver() == "open-responses" && kind != "default" {
+            return self.text_model("default");
+        }
         default_text_model(self.driver(), kind).to_string()
     }
 
