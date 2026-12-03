@@ -1,0 +1,281 @@
+//! PHP's `Laravel\Ai\Events`: dispatched through Laravel for Rust's event dispatcher, so
+//! applications listen with `Dispatcher::listen` and tests assert with `laravel::event::fake()`.
+//!
+//! PHP events carry the thrown exception. A Rust [`Error`](crate::Error) is not `Clone` and
+//! is returned to the caller, so failure events carry a [`Failure`] describing it instead.
+
+use std::sync::Arc;
+
+use serde_json::{Map, Value};
+
+use crate::agent::Agent;
+use crate::gateway::{StepResponse, TextGenerationOptions};
+use crate::messages::Message;
+use crate::prompt::AgentPrompt;
+use crate::providers::Provider;
+use crate::responses::data::TextUsage;
+use crate::tool::Tool;
+use crate::Error;
+
+/// What an event knows about an error: its message, and whether it was failoverable.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Failure {
+    pub message: String,
+    pub failoverable: bool,
+    pub rate_limited: bool,
+    pub stream_error: bool,
+}
+
+impl From<&Error> for Failure {
+    fn from(error: &Error) -> Self {
+        Self {
+            message: error.to_string(),
+            failoverable: error.is_failoverable(),
+            rate_limited: matches!(error, Error::RateLimited(_)),
+            stream_error: matches!(error, Error::Stream(_)),
+        }
+    }
+}
+
+/// Dispatch an event to the application's listeners.
+pub(crate) async fn dispatch<E: Send + Sync + 'static>(event: E) -> Result<(), Error> {
+    laravel::event::dispatch(event).await.map_err(Error::Laravel)
+}
+
+/// `PromptingAgent`: before an agent is prompted (once per failover attempt).
+#[derive(Debug, Clone)]
+pub struct PromptingAgent {
+    pub invocation_id: String,
+    pub prompt: AgentPrompt,
+}
+
+/// `AgentPrompted`: after an agent answered.
+#[derive(Debug, Clone)]
+pub struct AgentPrompted {
+    pub invocation_id: String,
+    pub prompt: AgentPrompt,
+    pub text: String,
+}
+
+/// `StreamingAgent`: before an agent's stream starts.
+#[derive(Debug, Clone)]
+pub struct StreamingAgent {
+    pub invocation_id: String,
+    pub prompt: AgentPrompt,
+}
+
+/// `AgentStreamed`: after an agent's stream completed.
+#[derive(Debug, Clone)]
+pub struct AgentStreamed {
+    pub invocation_id: String,
+    pub prompt: AgentPrompt,
+    pub text: String,
+}
+
+/// `AgentFailed`: the run failed, after every provider was tried.
+#[derive(Debug, Clone)]
+pub struct AgentFailed {
+    pub invocation_id: String,
+    pub prompt: AgentPrompt,
+    pub failure: Failure,
+}
+
+/// `AgentFailedOver`: a provider failed and the next one in the list is tried.
+pub struct AgentFailedOver {
+    pub invocation_id: String,
+    pub agent: Arc<dyn Agent>,
+    pub provider: Arc<Provider>,
+    pub model: String,
+    pub failure: Failure,
+}
+
+/// `ProviderFailedOver`: a non-agent operation (embeddings, images, ...) failed over.
+pub struct ProviderFailedOver {
+    pub provider: Arc<Provider>,
+    pub model: String,
+    pub failure: Failure,
+}
+
+/// `StartingStep`: a step is about to be sent to the model.
+pub struct StartingStep {
+    pub invocation_id: String,
+    pub step_number: usize,
+    pub agent: Arc<dyn Agent>,
+    pub provider: Arc<Provider>,
+    pub model: String,
+    pub is_final_step: bool,
+    pub messages: Vec<Message>,
+    pub options: Option<TextGenerationOptions>,
+}
+
+/// `StepCompleted`: the model answered a step.
+pub struct StepCompleted {
+    pub invocation_id: String,
+    pub step_number: usize,
+    pub agent: Arc<dyn Agent>,
+    pub provider: Arc<Provider>,
+    pub model: String,
+    pub is_final_step: bool,
+    pub response: StepResponse,
+    /// Milliseconds.
+    pub time: f64,
+}
+
+/// `StepFailed`: sending a step to the model failed.
+pub struct StepFailed {
+    pub invocation_id: String,
+    pub step_number: usize,
+    pub agent: Arc<dyn Agent>,
+    pub provider: Arc<Provider>,
+    pub model: String,
+    pub is_final_step: bool,
+    pub failure: Failure,
+    /// Milliseconds.
+    pub time: f64,
+    /// The usage a stream reported before its error, if any.
+    pub usage: Option<TextUsage>,
+}
+
+/// `InvokingTool`: a tool the model called is about to run.
+pub struct InvokingTool {
+    pub invocation_id: String,
+    pub tool_invocation_id: String,
+    pub agent: Arc<dyn Agent>,
+    pub tool: Arc<dyn Tool>,
+    pub arguments: Map<String, Value>,
+}
+
+/// `ToolInvoked`: a tool ran.
+pub struct ToolInvoked {
+    pub invocation_id: String,
+    pub tool_invocation_id: String,
+    pub agent: Arc<dyn Agent>,
+    pub tool: Arc<dyn Tool>,
+    pub arguments: Map<String, Value>,
+    pub result: Value,
+    /// Milliseconds.
+    pub time: f64,
+}
+
+/// `ToolFailed`: a tool returned an error; the run continues with a failed tool result.
+pub struct ToolFailed {
+    pub invocation_id: String,
+    pub tool_invocation_id: String,
+    pub agent: Arc<dyn Agent>,
+    pub tool: Arc<dyn Tool>,
+    pub arguments: Map<String, Value>,
+    pub error: String,
+    /// Milliseconds.
+    pub time: f64,
+}
+
+/// PHP's `RunContext`: who a loop runs for, so it can report its steps and tool calls.
+#[derive(Clone)]
+pub struct RunContext {
+    pub invocation_id: String,
+    pub agent: Arc<dyn Agent>,
+    pub provider: Arc<Provider>,
+    pub model: String,
+}
+
+impl RunContext {
+    pub fn new(invocation_id: impl Into<String>, agent: Arc<dyn Agent>, provider: Arc<Provider>, model: impl Into<String>) -> Self {
+        Self { invocation_id: invocation_id.into(), agent, provider, model: model.into() }
+    }
+
+    pub(crate) async fn starting_step(
+        &self,
+        step_number: usize,
+        is_final_step: bool,
+        messages: &[Message],
+        options: Option<&TextGenerationOptions>,
+        model: &str,
+    ) -> Result<(), Error> {
+        dispatch(StartingStep {
+            invocation_id: self.invocation_id.clone(),
+            step_number,
+            agent: self.agent.clone(),
+            provider: self.provider.clone(),
+            model: model.to_string(),
+            is_final_step,
+            messages: messages.to_vec(),
+            options: options.cloned(),
+        })
+        .await
+    }
+
+    pub(crate) async fn step_completed(&self, step_number: usize, is_final_step: bool, response: &StepResponse, time: f64, model: &str) -> Result<(), Error> {
+        dispatch(StepCompleted {
+            invocation_id: self.invocation_id.clone(),
+            step_number,
+            agent: self.agent.clone(),
+            provider: self.provider.clone(),
+            model: model.to_string(),
+            is_final_step,
+            response: response.clone(),
+            time,
+        })
+        .await
+    }
+
+    pub(crate) async fn step_failed(&self, step_number: usize, is_final_step: bool, error: &Error, time: f64, model: &str) -> Result<(), Error> {
+        let usage = match error {
+            Error::Stream(Some(event)) => event.usage,
+            _ => None,
+        };
+        dispatch(StepFailed {
+            invocation_id: self.invocation_id.clone(),
+            step_number,
+            agent: self.agent.clone(),
+            provider: self.provider.clone(),
+            model: model.to_string(),
+            is_final_step,
+            failure: error.into(),
+            time,
+            usage,
+        })
+        .await
+    }
+
+    pub(crate) async fn invoking_tool(&self, tool: &Arc<dyn Tool>, arguments: &Map<String, Value>, tool_invocation_id: &str) -> Result<(), Error> {
+        dispatch(InvokingTool {
+            invocation_id: self.invocation_id.clone(),
+            tool_invocation_id: tool_invocation_id.to_string(),
+            agent: self.agent.clone(),
+            tool: tool.clone(),
+            arguments: arguments.clone(),
+        })
+        .await
+    }
+
+    pub(crate) async fn tool_invoked(&self, tool: &Arc<dyn Tool>, arguments: &Map<String, Value>, result: &Value, tool_invocation_id: &str, time: f64) -> Result<(), Error> {
+        dispatch(ToolInvoked {
+            invocation_id: self.invocation_id.clone(),
+            tool_invocation_id: tool_invocation_id.to_string(),
+            agent: self.agent.clone(),
+            tool: tool.clone(),
+            arguments: arguments.clone(),
+            result: result.clone(),
+            time,
+        })
+        .await
+    }
+
+    pub(crate) async fn tool_failed(&self, tool: &Arc<dyn Tool>, arguments: &Map<String, Value>, error: &str, tool_invocation_id: &str, time: f64) -> Result<(), Error> {
+        dispatch(ToolFailed {
+            invocation_id: self.invocation_id.clone(),
+            tool_invocation_id: tool_invocation_id.to_string(),
+            agent: self.agent.clone(),
+            tool: tool.clone(),
+            arguments: arguments.clone(),
+            error: error.to_string(),
+            time,
+        })
+        .await
+    }
+}
+
+/// Milliseconds since `started`.
+pub(crate) fn elapsed_ms(started: std::time::Instant) -> f64 {
+    started.elapsed().as_secs_f64() * 1000.0
+}

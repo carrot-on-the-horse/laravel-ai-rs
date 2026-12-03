@@ -10,6 +10,7 @@ use serde_json::{Map, Value};
 use crate::json_schema::Type;
 use crate::lab::Lab;
 use crate::messages::Message;
+use crate::middleware::StepMiddleware;
 use crate::tool::Tool;
 use crate::tool_choice::ToolChoice;
 
@@ -169,6 +170,121 @@ pub trait Agent: Send + Sync + 'static {
     /// `#[WithoutBroadcasting]`.
     fn without_broadcasting(&self) -> bool {
         false
+    }
+
+    /// `HasMiddleware::middleware()`: wraps every step of a run, outermost first.
+    fn middleware(&self) -> Vec<Arc<dyn StepMiddleware>> {
+        Vec::new()
+    }
+}
+
+/// An agent with tools or middleware set on the instance, like the PHP fixtures'
+/// `withTools()` / `withMiddleware()`. Fakes and recorded prompts still apply to the inner
+/// agent's type.
+pub struct Configured<A: Agent> {
+    inner: A,
+    tools: Option<Vec<Arc<dyn Tool>>>,
+    middleware: Option<Vec<Arc<dyn StepMiddleware>>>,
+}
+
+/// `with_tools` / `with_middleware` on any agent.
+pub trait AgentExt: Agent + Sized {
+    fn with_tools(self, tools: impl IntoIterator<Item = Arc<dyn Tool>>) -> Configured<Self> {
+        Configured { inner: self, tools: Some(tools.into_iter().collect()), middleware: None }
+    }
+
+    fn with_middleware(self, middleware: impl IntoIterator<Item = Arc<dyn StepMiddleware>>) -> Configured<Self> {
+        Configured { inner: self, tools: None, middleware: Some(middleware.into_iter().collect()) }
+    }
+}
+
+impl<A: Agent + Sized> AgentExt for A {}
+
+impl<A: Agent> Configured<A> {
+    pub fn with_tools(mut self, tools: impl IntoIterator<Item = Arc<dyn Tool>>) -> Self {
+        self.tools = Some(tools.into_iter().collect());
+        self
+    }
+
+    pub fn with_middleware(mut self, middleware: impl IntoIterator<Item = Arc<dyn StepMiddleware>>) -> Self {
+        self.middleware = Some(middleware.into_iter().collect());
+        self
+    }
+
+    pub fn inner(&self) -> &A {
+        &self.inner
+    }
+}
+
+impl<A: Agent> Agent for Configured<A> {
+    fn instructions(&self) -> String {
+        self.inner.instructions()
+    }
+    fn name(&self) -> String {
+        self.inner.name()
+    }
+    fn agent_type_id(&self) -> std::any::TypeId {
+        self.inner.agent_type_id()
+    }
+    fn messages(&self) -> Vec<Message> {
+        self.inner.messages()
+    }
+    fn tools(&self) -> Vec<Arc<dyn Tool>> {
+        self.tools.clone().unwrap_or_else(|| self.inner.tools())
+    }
+    fn schema(&self) -> Option<Vec<(String, Type)>> {
+        self.inner.schema()
+    }
+    fn provider_options(&self, provider: &str) -> Option<Map<String, Value>> {
+        self.inner.provider_options(provider)
+    }
+    fn provider(&self) -> Option<ProviderSelection> {
+        self.inner.provider()
+    }
+    fn model(&self) -> Option<String> {
+        self.inner.model()
+    }
+    fn timeout(&self) -> Option<u64> {
+        self.inner.timeout()
+    }
+    fn max_steps(&self) -> Option<u32> {
+        self.inner.max_steps()
+    }
+    fn max_tokens(&self) -> Option<u32> {
+        self.inner.max_tokens()
+    }
+    fn temperature(&self) -> Option<f64> {
+        self.inner.temperature()
+    }
+    fn top_p(&self) -> Option<f64> {
+        self.inner.top_p()
+    }
+    fn tool_choice(&self) -> Option<ToolChoice> {
+        self.inner.tool_choice()
+    }
+    fn cache_instructions(&self) -> Option<CacheControl> {
+        self.inner.cache_instructions()
+    }
+    fn cache_tool_definitions(&self) -> Option<CacheControl> {
+        self.inner.cache_tool_definitions()
+    }
+    fn use_cheapest_model(&self) -> bool {
+        self.inner.use_cheapest_model()
+    }
+    fn use_smartest_model(&self) -> bool {
+        self.inner.use_smartest_model()
+    }
+    fn strict(&self) -> bool {
+        self.inner.strict()
+    }
+    fn repair_tool_calls(&self) -> bool {
+        self.inner.repair_tool_calls()
+    }
+    fn without_broadcasting(&self) -> bool {
+        self.inner.without_broadcasting()
+    }
+    fn middleware(&self) -> Vec<Arc<dyn StepMiddleware>> {
+        self.middleware.clone().unwrap_or_else(|| self.inner.middleware())
     }
 }
 

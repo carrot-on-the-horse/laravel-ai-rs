@@ -88,9 +88,21 @@ impl PendingAgentPrompt {
         let mut last_error = None;
         for (index, (name, model)) in providers.into_iter().enumerate() {
             let prompt = self.agent_prompt(&manager, &name, model, &invocation_id)?;
-            match run_prompt(&manager, prompt).await {
+            let will_retry = index + 1 < attempts;
+            let (provider, model) = (prompt.provider.clone(), prompt.model.clone());
+            match run_prompt(&manager, prompt, will_retry).await {
                 Ok(response) => return Ok(response),
-                Err(error) if error.is_failoverable() && index + 1 < attempts => last_error = Some(error),
+                Err(error) if error.is_failoverable() && will_retry => {
+                    crate::events::dispatch(crate::events::AgentFailedOver {
+                        invocation_id: invocation_id.clone(),
+                        agent: self.agent.clone(),
+                        provider,
+                        model,
+                        failure: (&error).into(),
+                    })
+                    .await?;
+                    last_error = Some(error);
+                }
                 Err(error) => return Err(error),
             }
         }
@@ -190,20 +202,43 @@ impl PendingAgentStream {
         let events = try_stream! {
             let attempts = prompts.len();
             for (index, prompt) in prompts.into_iter().enumerate() {
-                let mut events = stream_prompt(&manager, prompt);
+                use crate::events::{AgentFailed, AgentFailedOver, AgentStreamed, StreamingAgent, dispatch};
+
+                dispatch(StreamingAgent { invocation_id: prompt.invocation_id.clone(), prompt: prompt.clone() }).await?;
+                let mut events = stream_prompt(&manager, prompt.clone());
                 let mut yielded = false;
+                let mut failed_over = false;
+                let mut text = String::new();
                 while let Some(event) = events.next().await {
                     match event {
                         Ok(event) => {
                             yielded = true;
+                            if let StreamEvent::TextDelta(delta) = &event {
+                                text.push_str(&delta.delta);
+                            }
                             yield event;
                         }
                         // Fail over only while nothing has reached the consumer...
-                        Err(error) if !yielded && error.is_failoverable() && index + 1 < attempts => break,
-                        Err(error) => Err(error)?,
+                        Err(error) if !yielded && error.is_failoverable() && index + 1 < attempts => {
+                            dispatch(AgentFailedOver {
+                                invocation_id: prompt.invocation_id.clone(),
+                                agent: prompt.agent.clone(),
+                                provider: prompt.provider.clone(),
+                                model: prompt.model.clone(),
+                                failure: (&error).into(),
+                            })
+                            .await?;
+                            failed_over = true;
+                            break;
+                        }
+                        Err(error) => {
+                            dispatch(AgentFailed { invocation_id: prompt.invocation_id.clone(), prompt: prompt.clone(), failure: (&error).into() }).await?;
+                            Err(error)?;
+                        }
                     }
                 }
-                if yielded {
+                if !failed_over {
+                    dispatch(AgentStreamed { invocation_id: prompt.invocation_id.clone(), prompt, text }).await?;
                     break;
                 }
             }
@@ -228,6 +263,10 @@ fn prompt_messages(prompt: &AgentPrompt) -> Vec<Message> {
     messages
 }
 
+fn run_context(prompt: &AgentPrompt) -> crate::events::RunContext {
+    crate::events::RunContext::new(prompt.invocation_id.clone(), prompt.agent.clone(), prompt.provider.clone(), prompt.model.clone())
+}
+
 /// PHP's `StreamsText::stream()` for one provider.
 fn stream_prompt(manager: &AiManager, prompt: AgentPrompt) -> BoxStream<'static, Result<StreamEvent, Error>> {
     if manager.has_fake_gateway_for(prompt.agent.agent_type_id()) {
@@ -245,15 +284,40 @@ fn stream_prompt(manager: &AiManager, prompt: AgentPrompt) -> BoxStream<'static,
             schema: None,
             options: Some(TextGenerationOptions::for_agent(agent.clone())),
             timeout: Some(prompt.timeout),
+            context: Some(run_context(&prompt)),
         },
     )
 }
 
-/// PHP's `GeneratesText::prompt()`.
-async fn run_prompt(manager: &AiManager, prompt: AgentPrompt) -> Result<AgentResponse, Error> {
+/// PHP's `GeneratesText::prompt()`, with its events: `PromptingAgent`, then `AgentPrompted`,
+/// or `AgentFailed` unless another provider will be tried.
+async fn run_prompt(manager: &AiManager, prompt: AgentPrompt, will_retry: bool) -> Result<AgentResponse, Error> {
+    use crate::events::{AgentFailed, AgentPrompted, PromptingAgent, dispatch};
+
     if manager.has_fake_gateway_for(prompt.agent.agent_type_id()) {
         manager.record_prompt(prompt.clone());
     }
+    let invocation_id = prompt.invocation_id.clone();
+    let result = async {
+        dispatch(PromptingAgent { invocation_id: invocation_id.clone(), prompt: prompt.clone() }).await?;
+        generate_prompt(prompt.clone()).await
+    }
+    .await;
+    match result {
+        Ok(response) => {
+            dispatch(AgentPrompted { invocation_id, prompt, text: response.text.clone() }).await?;
+            Ok(response)
+        }
+        Err(error) => {
+            if !(will_retry && error.is_failoverable()) {
+                dispatch(AgentFailed { invocation_id, prompt, failure: (&error).into() }).await?;
+            }
+            Err(error)
+        }
+    }
+}
+
+async fn generate_prompt(prompt: AgentPrompt) -> Result<AgentResponse, Error> {
     let agent = prompt.agent.clone();
     let messages = prompt_messages(&prompt);
     let schema = agent.schema();
@@ -269,6 +333,7 @@ async fn run_prompt(manager: &AiManager, prompt: AgentPrompt) -> Result<AgentRes
             schema,
             options: Some(TextGenerationOptions::for_agent(agent.clone())),
             timeout: Some(prompt.timeout),
+            context: Some(run_context(&prompt)),
         })
         .await?;
 

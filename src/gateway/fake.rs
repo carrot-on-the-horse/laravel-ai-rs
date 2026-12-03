@@ -25,6 +25,8 @@ pub enum FakeResponse {
     Agent(AgentResponse),
     ToolCall(ToolCall),
     Closure(Arc<Responder>),
+    /// The step fails with this error, like a PHP fake closure that throws.
+    Fail(Arc<dyn Fn() -> Error + Send + Sync>),
 }
 
 impl From<&str> for FakeResponse {
@@ -67,6 +69,11 @@ impl From<ToolCall> for FakeResponse {
 }
 
 impl FakeResponse {
+    /// A step that fails with the error `error()` builds.
+    pub fn fail(error: impl Fn() -> Error + Send + Sync + 'static) -> Self {
+        FakeResponse::Fail(Arc::new(error))
+    }
+
     /// A response computed from the prompt, like PHP's `fn (string $prompt) => ...`.
     pub fn using<R: Into<FakeResponse>>(f: impl Fn(&str) -> R + Send + Sync + 'static) -> Self {
         FakeResponse::Closure(Arc::new(move |prompt, _| f(prompt).into()))
@@ -185,6 +192,7 @@ impl FakeTextGateway {
                 let text = crate::support::json_encode(&value);
                 FakeResponse::Response(TextResponse::structured(value, text, TextUsage::default(), meta))
             }
+            FakeResponse::Fail(error) => return Err(error()),
             FakeResponse::Closure(f) => {
                 return self.marshal(Some(f(prompt, attachments)), provider, model, prompt, attachments, schema);
             }

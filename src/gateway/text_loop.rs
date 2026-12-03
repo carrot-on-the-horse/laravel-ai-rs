@@ -1,21 +1,25 @@
 //! PHP's `TextGenerationLoop`: runs gateway steps, executes the tools the
-//! model calls, and feeds their results back until the model stops.
+//! model calls, and feeds their results back until the model stops. Each step
+//! passes through the agent's middleware and reports its progress as events.
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
+use std::time::Instant;
 
 use indexmap::IndexMap;
 use laravel::stream::{BoxStream, StreamExt, TryStreamExt, try_stream};
 use serde_json::Value;
 
 use super::{StepContext, StepRequest, StepResponse, TextGateway, TextGenerationOptions};
-use crate::Error;
+use crate::events::{RunContext, elapsed_ms};
 use crate::messages::{AssistantMessage, Message, ToolResultMessage};
+use crate::middleware::{Next, PendingStep, StepMiddleware, StepResult, pipeline};
 use crate::providers::Provider;
 use crate::responses::TextResponse;
 use crate::responses::data::{FinishReason, Meta, Step, TextUsage, ToolCall, ToolResult};
 use crate::streaming::events::{self, event_id, now};
 use crate::streaming::{StepItem, StreamEvent};
 use crate::tool::{Tool, ToolRequest};
+use crate::Error;
 
 const DEFAULT_MAX_STEPS: u32 = 25;
 
@@ -32,6 +36,144 @@ pub struct LoopInput {
     pub schema: Option<super::SchemaProperties>,
     pub options: Option<TextGenerationOptions>,
     pub timeout: Option<u64>,
+    /// Who the run is for, so it can dispatch step and tool events. `None` dispatches none.
+    pub context: Option<RunContext>,
+}
+
+impl LoopInput {
+    pub fn new(provider: Arc<Provider>, model: impl Into<String>) -> Self {
+        Self {
+            provider,
+            model: model.into(),
+            instructions: None,
+            messages: Vec::new(),
+            tools: Vec::new(),
+            schema: None,
+            options: None,
+            timeout: None,
+            context: None,
+        }
+    }
+}
+
+/// The step actually sent to the model, once a middleware let it through.
+#[derive(Clone)]
+struct Attempt {
+    step: PendingStep,
+    started: Instant,
+}
+
+type AttemptSlot = Arc<Mutex<Option<Attempt>>>;
+
+/// What a step needs beyond the pending step itself to reach the gateway.
+#[derive(Clone)]
+struct StepEnvironment {
+    provider: Arc<Provider>,
+    history: Vec<Message>,
+    previous: Option<PendingStep>,
+    continuation_token: Option<String>,
+    context: Option<RunContext>,
+    attempt: AttemptSlot,
+}
+
+impl StepEnvironment {
+    /// A continuation replays only unchanged history, model and instructions.
+    fn step_context(&self, step: &PendingStep) -> StepContext {
+        let unchanged = step.messages == self.history
+            && self.previous.as_ref().is_some_and(|p| p.model == step.model && p.instructions == step.instructions);
+        StepContext {
+            step_number: step.number,
+            is_final_step: step.is_final_step,
+            continuation_token: if unchanged { self.continuation_token.clone() } else { None },
+        }
+    }
+
+    /// Report the step's start, remember it as attempted, and build its request.
+    async fn attempt(&self, step: PendingStep) -> Result<StepRequest, Error> {
+        let step_context = self.step_context(&step);
+        if let Some(context) = &self.context {
+            context.starting_step(step.number, step.is_final_step, &step.messages, step.options.as_ref(), &step.model).await?;
+        }
+        *self.attempt.lock().unwrap() = Some(Attempt { step: step.clone(), started: Instant::now() });
+        Ok(StepRequest {
+            provider: self.provider.clone(),
+            model: step.model,
+            instructions: step.instructions,
+            messages: step.messages,
+            tools: step.tools,
+            schema: step.schema,
+            options: step.options,
+            timeout: step.timeout,
+            context: step_context,
+        })
+    }
+}
+
+fn middleware_for(options: Option<&TextGenerationOptions>) -> Vec<Arc<dyn StepMiddleware>> {
+    options.and_then(|o| o.agent.as_ref()).map(|a| a.middleware()).unwrap_or_default()
+}
+
+fn attempted(slot: &AttemptSlot) -> Option<Attempt> {
+    slot.lock().unwrap().clone()
+}
+
+/// Report a failed step, when it was attempted. A failure to report it is dropped, so the
+/// step's own error reaches the caller.
+async fn report_step_failure(context: Option<&RunContext>, slot: &AttemptSlot, error: &Error) {
+    if let (Some(context), Some(attempt)) = (context, attempted(slot)) {
+        let _ = context
+            .step_failed(attempt.step.number, attempt.step.is_final_step, error, elapsed_ms(attempt.started), &attempt.step.model)
+            .await;
+    }
+}
+
+/// Report a completed step, unless a middleware answered it without attempting it.
+async fn report_step_completed(context: Option<&RunContext>, attempt: Option<&Attempt>, response: &StepResponse) -> Result<(), Error> {
+    if let (Some(context), Some(attempt)) = (context, attempt) {
+        context
+            .step_completed(attempt.step.number, attempt.step.is_final_step, response, elapsed_ms(attempt.started), &attempt.step.model)
+            .await?;
+    }
+    Ok(())
+}
+
+struct RunState {
+    max_steps: usize,
+    steps: Vec<Step>,
+    usage: TextUsage,
+}
+
+impl RunState {
+    #[allow(clippy::too_many_arguments)]
+    fn pending(
+        &self,
+        number: usize,
+        provider: &Provider,
+        model: &str,
+        instructions: &Option<String>,
+        messages: &[Message],
+        tools: &[Arc<dyn Tool>],
+        schema: &Option<super::SchemaProperties>,
+        options: Option<&TextGenerationOptions>,
+        timeout: Option<u64>,
+        context: Option<&RunContext>,
+    ) -> PendingStep {
+        PendingStep {
+            number,
+            is_final_step: number + 1 >= self.max_steps,
+            provider: provider.name().to_string(),
+            model: model.to_string(),
+            instructions: instructions.clone(),
+            messages: messages.to_vec(),
+            tools: tools.to_vec(),
+            schema: schema.clone(),
+            options: options.map(|o| o.for_step(number)),
+            steps: self.steps.clone(),
+            usage: self.usage,
+            timeout,
+            invocation_id: context.map(|c| c.invocation_id.clone()),
+        }
+    }
 }
 
 impl TextGenerationLoop {
@@ -40,41 +182,68 @@ impl TextGenerationLoop {
     }
 
     pub async fn generate(&self, input: LoopInput) -> Result<TextResponse, Error> {
-        let LoopInput { provider, model, instructions, messages, tools, schema, options, timeout } = input;
+        let LoopInput { provider, model, instructions, messages, tools, schema, options, timeout, context } = input;
         let max_steps = resolve_max_steps(options.as_ref(), &tools);
         let repairs = options.as_ref().and_then(|o| o.agent.as_ref()).is_some_and(|a| a.repair_tool_calls());
+        let middleware = middleware_for(options.as_ref());
 
         let mut all_messages = settle_abandoned_tool_calls(messages);
         let mut new_messages: Vec<Message> = Vec::new();
-        let mut steps: Vec<Step> = Vec::new();
+        let mut state = RunState { max_steps: max_steps as usize, steps: Vec::new(), usage: TextUsage::default() };
         let mut last: Option<StepResponse> = None;
         let mut continuation_token: Option<String> = None;
-        let mut previous_model: Option<String> = None;
+        let mut previous: Option<PendingStep> = None;
 
-        for step in 0..max_steps as usize {
-            let is_final_step = step + 1 >= max_steps as usize;
-            let unchanged = previous_model.as_deref() == Some(model.as_str());
-            let request = StepRequest {
+        for number in 0..state.max_steps {
+            let pending = state.pending(
+                number, &provider, &model, &instructions, &all_messages, &tools, &schema, options.as_ref(), timeout, context.as_ref(),
+            );
+            let environment = StepEnvironment {
                 provider: provider.clone(),
-                model: model.clone(),
-                instructions: instructions.clone(),
-                messages: all_messages.clone(),
-                tools: tools.clone(),
-                schema: schema.clone(),
-                options: options.as_ref().map(|o| o.for_step(step)),
-                timeout,
-                context: StepContext {
-                    step_number: step,
-                    is_final_step,
-                    continuation_token: if unchanged { continuation_token.clone() } else { None },
-                },
+                history: all_messages.clone(),
+                previous: previous.clone(),
+                continuation_token: continuation_token.clone(),
+                context: context.clone(),
+                attempt: AttemptSlot::default(),
+            };
+            let slot = environment.attempt.clone();
+            let gateway = self.gateway.clone();
+            let run: Next = Arc::new(move |step: PendingStep| {
+                let environment = environment.clone();
+                let gateway = gateway.clone();
+                Box::pin(async move {
+                    let request = environment.attempt(step).await?;
+                    Ok(StepResult::from(gateway.generate_text_step(request).await?))
+                })
+            });
+
+            let outcome = async {
+                let result = pipeline(&middleware, run)(pending.clone()).await?;
+                if result.stopped() {
+                    return Ok(None);
+                }
+                result.into_response().await
+            }
+            .await;
+            let result = match outcome {
+                Ok(Some(result)) => result,
+                Ok(None) => break,
+                Err(error) => {
+                    report_step_failure(context.as_ref(), &slot, &error).await;
+                    return Err(error);
+                }
             };
 
-            let result = self.gateway.generate_text_step(request).await?;
-            steps.push(build_step(&result));
+            let attempt = attempted(&slot);
+            let prepared = attempt.as_ref().map_or(pending, |a| a.step.clone());
 
-            let tool_results = step_tool_results(&result, &tools, is_final_step, repairs).await?;
-            steps.last_mut().expect("step recorded").tool_results = tool_results.clone();
+            // Recorded before the tools run, so a step that fails partway is kept as far as it got.
+            state.steps.push(build_step(&result));
+            report_step_completed(context.as_ref(), attempt.as_ref(), &result).await?;
+            state.usage = state.usage.add(&result.usage);
+
+            let tool_results = step_tool_results(&result, &prepared.tools, prepared.is_final_step, repairs, context.as_ref()).await?;
+            state.steps.last_mut().expect("step recorded").tool_results = tool_results.clone();
 
             let assistant = assistant_message(&result);
             all_messages.push(assistant.clone());
@@ -88,7 +257,7 @@ impl TextGenerationLoop {
             let finish_reason = result.finish_reason;
             continuation_token = result.continuation_token.clone();
             last = Some(result);
-            previous_model = Some(model.clone());
+            previous = Some(prepared);
 
             if tool_results.is_empty() && finish_reason != FinishReason::Continue {
                 break;
@@ -97,7 +266,7 @@ impl TextGenerationLoop {
 
         Ok(match last {
             None => TextResponse::new("", TextUsage::default(), Meta::new(provider.name(), &model)).with_messages(new_messages),
-            Some(last) => build_final_response(steps, new_messages, last),
+            Some(last) => build_final_response(state.steps, new_messages, last),
         })
     }
 
@@ -106,44 +275,74 @@ impl TextGenerationLoop {
     pub fn stream(&self, invocation_id: String, input: LoopInput) -> BoxStream<'static, Result<StreamEvent, Error>> {
         let gateway = self.gateway.clone();
         try_stream! {
-            let LoopInput { provider, model, instructions, messages, tools, schema, options, timeout } = input;
+            let LoopInput { provider, model, instructions, messages, tools, schema, options, timeout, context } = input;
             let max_steps = resolve_max_steps(options.as_ref(), &tools);
             let repairs = options.as_ref().and_then(|o| o.agent.as_ref()).is_some_and(|a| a.repair_tool_calls());
+            let middleware = middleware_for(options.as_ref());
 
             let mut all_messages = settle_abandoned_tool_calls(messages);
-            let mut steps: Vec<Step> = Vec::new();
-            let mut usage = TextUsage::default();
+            let mut state = RunState { max_steps: max_steps as usize, steps: Vec::new(), usage: TextUsage::default() };
             let mut final_reason: Option<FinishReason> = None;
             let mut continuation_token: Option<String> = None;
-            let mut previous_model: Option<String> = None;
+            let mut previous: Option<PendingStep> = None;
 
-            for step in 0..max_steps as usize {
-                let is_final_step = step + 1 >= max_steps as usize;
-                let unchanged = previous_model.as_deref() == Some(model.as_str());
-                let request = StepRequest {
+            for number in 0..state.max_steps {
+                let pending = state.pending(
+                    number, &provider, &model, &instructions, &all_messages, &tools, &schema, options.as_ref(), timeout, context.as_ref(),
+                );
+                let environment = StepEnvironment {
                     provider: provider.clone(),
-                    model: model.clone(),
-                    instructions: instructions.clone(),
-                    messages: all_messages.clone(),
-                    tools: tools.clone(),
-                    schema: schema.clone(),
-                    options: options.as_ref().map(|o| o.for_step(step)),
-                    timeout,
-                    context: StepContext {
-                        step_number: step,
-                        is_final_step,
-                        continuation_token: if unchanged { continuation_token.clone() } else { None },
-                    },
+                    history: all_messages.clone(),
+                    previous: previous.clone(),
+                    continuation_token: continuation_token.clone(),
+                    context: context.clone(),
+                    attempt: AttemptSlot::default(),
+                };
+                let slot = environment.attempt.clone();
+                let run: Next = {
+                    let gateway = gateway.clone();
+                    let invocation_id = invocation_id.clone();
+                    Arc::new(move |step: PendingStep| {
+                        let environment = environment.clone();
+                        let gateway = gateway.clone();
+                        let invocation_id = invocation_id.clone();
+                        Box::pin(async move {
+                            let request = environment.attempt(step).await?;
+                            Ok(StepResult::streamed(gateway.generate_stream_step(invocation_id, request)))
+                        })
+                    })
                 };
 
-                let mut items = gateway.clone().generate_stream_step(invocation_id.clone(), request);
+                let step_result = match pipeline(&middleware, run)(pending.clone()).await {
+                    Ok(result) => result,
+                    Err(error) => {
+                        report_step_failure(context.as_ref(), &slot, &error).await;
+                        Err(error)?;
+                        unreachable!();
+                    }
+                };
+                if step_result.stopped() {
+                    final_reason = Some(FinishReason::Cancelled);
+                    break;
+                }
+
+                let (mut items, mut step_result) = step_result.into_items();
                 let mut reasoning_deltas: Vec<StreamEvent> = Vec::new();
                 let mut unfinished_inputs: IndexMap<String, (String, String)> = IndexMap::new();
                 let mut last_error: Option<events::Error> = None;
                 let mut response: Option<StepResponse> = None;
                 let mut streamed = true;
 
-                while let Some(item) = items.try_next().await? {
+                loop {
+                    let item = match items.try_next().await {
+                        Ok(Some(item)) => item,
+                        Ok(None) => break,
+                        Err(error) => {
+                            report_step_failure(context.as_ref(), &slot, &error).await;
+                            Err(error)?;
+                            unreachable!();
+                        }
+                    };
                     match item {
                         StepItem::Event(event) => {
                             track_tool_input(&mut unfinished_inputs, &event);
@@ -162,11 +361,20 @@ impl TextGenerationLoop {
                     }
                 }
 
+                if !step_result.is_resolved() {
+                    step_result.resolve(response.clone());
+                }
+
                 // A provider may report an error in the stream itself rather than failing the request...
                 let Some(mut result) = response else {
-                    Err(Error::Stream(last_error.map(Box::new)))?;
+                    let error = Error::Stream(last_error.map(Box::new));
+                    report_step_failure(context.as_ref(), &slot, &error).await;
+                    Err(error)?;
                     unreachable!();
                 };
+
+                let attempt = attempted(&slot);
+                let prepared = attempt.as_ref().map_or(pending, |a| a.step.clone());
 
                 for (tool_id, (tool_name, input)) in unfinished_inputs {
                     yield events::ToolInputError {
@@ -182,7 +390,7 @@ impl TextGenerationLoop {
                 }
 
                 if !streamed {
-                    for event in events_for(&invocation_id, provider.name(), &model, &result) {
+                    for event in events_for(&invocation_id, provider.name(), &prepared.model, &result) {
                         yield event;
                     }
                 }
@@ -191,12 +399,13 @@ impl TextGenerationLoop {
                     result.reasoning = events::combine_reasoning(&reasoning_deltas);
                 }
 
-                steps.push(build_step(&result));
-                usage = usage.add(&result.usage);
+                state.steps.push(build_step(&result));
+                report_step_completed(context.as_ref(), attempt.as_ref(), &result).await?;
+                state.usage = state.usage.add(&result.usage);
                 final_reason = Some(result.finish_reason);
 
-                let tool_results = step_tool_results(&result, &tools, is_final_step, repairs).await?;
-                steps.last_mut().expect("step recorded").tool_results = tool_results.clone();
+                let tool_results = step_tool_results(&result, &prepared.tools, prepared.is_final_step, repairs, context.as_ref()).await?;
+                state.steps.last_mut().expect("step recorded").tool_results = tool_results.clone();
 
                 for tool_result in &tool_results {
                     yield events::ToolResult {
@@ -222,15 +431,15 @@ impl TextGenerationLoop {
                 }
 
                 continuation_token = result.continuation_token.clone();
-                previous_model = Some(model.clone());
+                previous = Some(prepared);
             }
 
             yield events::StreamEnd {
                 id: event_id(),
                 invocation_id: Some(invocation_id.clone()),
                 reason: final_reason.unwrap_or(FinishReason::Stop).as_str().to_string(),
-                usage,
-                steps,
+                usage: state.usage,
+                steps: state.steps,
                 timestamp: now(),
             }
             .into();
@@ -238,6 +447,7 @@ impl TextGenerationLoop {
         .boxed()
     }
 }
+
 
 /// Follow the tool inputs a step has started streaming but not yet called.
 fn track_tool_input(inputs: &mut IndexMap<String, (String, String)>, event: &StreamEvent) {
@@ -293,13 +503,19 @@ fn events_for(invocation_id: &str, provider: &str, model: &str, response: &StepR
 }
 
 /// Run the tools a step called, unless it ended for another reason.
-async fn step_tool_results(result: &StepResponse, tools: &[Arc<dyn Tool>], is_final_step: bool, repairs: bool) -> Result<Vec<ToolResult>, Error> {
+async fn step_tool_results(
+    result: &StepResponse,
+    tools: &[Arc<dyn Tool>],
+    is_final_step: bool,
+    repairs: bool,
+    context: Option<&RunContext>,
+) -> Result<Vec<ToolResult>, Error> {
     if result.finish_reason != FinishReason::ToolCalls || result.tool_calls.is_empty() {
         return Ok(Vec::new());
     }
     let mut results = Vec::new();
     for call in &result.tool_calls {
-        results.push(tool_result_for(call, tools, is_final_step, repairs).await?);
+        results.push(tool_result_for(call, tools, is_final_step, repairs, context).await?);
     }
     Ok(results)
 }
@@ -330,7 +546,13 @@ fn available_tool_names(tools: &[Arc<dyn Tool>]) -> String {
     if names.is_empty() { "none".into() } else { names.join(", ") }
 }
 
-async fn tool_result_for(call: &ToolCall, tools: &[Arc<dyn Tool>], is_final_step: bool, repairs: bool) -> Result<ToolResult, Error> {
+async fn tool_result_for(
+    call: &ToolCall,
+    tools: &[Arc<dyn Tool>],
+    is_final_step: bool,
+    repairs: bool,
+    context: Option<&RunContext>,
+) -> Result<ToolResult, Error> {
     let tool = find_tool(&call.name, tools);
     let Some(tool) = tool else {
         if repairs {
@@ -344,10 +566,26 @@ async fn tool_result_for(call: &ToolCall, tools: &[Arc<dyn Tool>], is_final_step
     if is_final_step {
         return Ok(failed(call, "The agent reached its maximum number of steps without running this tool call.".into()));
     }
-    let request = ToolRequest::new(call.arguments.clone()).with_ids(Some(call.id.clone()), Some(crate::support::uuid()));
+    let tool_invocation_id = crate::support::uuid();
+    if let Some(context) = context {
+        context.invoking_tool(tool, &call.arguments, &tool_invocation_id).await?;
+    }
+    let started = Instant::now();
+    let request = ToolRequest::new(call.arguments.clone()).with_ids(Some(call.id.clone()), Some(tool_invocation_id.clone()));
     Ok(match tool.handle(request).await {
-        Ok(output) => result(call, Value::String(output), false),
-        Err(error) => failed(call, format!("The tool call failed: {}", error.0)),
+        Ok(output) => {
+            let output = Value::String(output);
+            if let Some(context) = context {
+                context.tool_invoked(tool, &call.arguments, &output, &tool_invocation_id, elapsed_ms(started)).await?;
+            }
+            result(call, output, false)
+        }
+        Err(error) => {
+            if let Some(context) = context {
+                context.tool_failed(tool, &call.arguments, &error.0, &tool_invocation_id, elapsed_ms(started)).await?;
+            }
+            failed(call, format!("The tool call failed: {}", error.0))
+        }
     })
 }
 

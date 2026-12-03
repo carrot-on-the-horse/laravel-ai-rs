@@ -14,7 +14,9 @@ pub mod image;
 pub mod gateway;
 pub mod json_schema;
 pub mod lab;
+pub mod events;
 pub mod manager;
+pub mod middleware;
 pub mod messages;
 pub mod object_schema;
 pub mod prompt;
@@ -34,7 +36,7 @@ pub mod tool;
 pub mod transcription;
 pub mod tool_choice;
 
-pub use agent::Agent;
+pub use agent::{Agent, AgentExt};
 pub use anonymous_agent::{AnonymousAgent, agent};
 pub use audio::Audio;
 pub use classification::Classification;
