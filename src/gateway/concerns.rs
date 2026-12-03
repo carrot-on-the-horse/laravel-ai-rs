@@ -1,7 +1,7 @@
 //! PHP's shared gateway concerns (`Laravel\Ai\Gateway\Concerns`): failover error handling and
 //! schema instructions for providers without native structured output.
 
-pub use super::http::{FailoverErrors, with_error_handling};
+pub use super::http::{FailoverErrors, create_client, with_error_handling};
 pub use super::openai_compatible::chat::compose_instructions;
 /// PHP's `MapsChatCompletionTools::mapTool()`: a chat completions function definition.
 pub use super::openai_compatible::chat::map_tool as map_chat_completion_tool;
