@@ -16,6 +16,7 @@ use serde_json::{Map, Value};
 use super::{Document, File};
 use crate::manager::AiManager;
 use crate::providers::Provider;
+use crate::events::{FileDeleted, FileStored, StoringFile, StoringFileFailed, dispatch, dispatching_failure};
 use crate::responses::RawResponse;
 use crate::Error;
 
@@ -280,12 +281,34 @@ impl PendingFileUpload {
         }
         let manager = AiManager::current();
         let provider = file_provider(&manager, self.provider.as_deref())?;
-        if let Some(fake) = manager.files_fake() {
-            let content = self.file.content().await?;
+        let fake = manager.files_fake();
+        let content = match fake {
+            Some(_) => Some(self.file.content().await?),
+            None => None,
+        };
+        if let Some(content) = &content {
             manager.record_upload(RecordedUpload { file: self.file.clone(), content: content.clone() });
-            return Ok(fake.put(&self.file, &content));
         }
-        file_gateway(&provider)?.put_file(&provider, &self.file).await
+
+        let invocation_id = crate::support::uuid();
+        let attempt = async {
+            match (fake, content) {
+                (Some(fake), Some(content)) => Ok(fake.put(&self.file, &content)),
+                _ => file_gateway(&provider)?.put_file(&provider, &self.file).await,
+            }
+        };
+        dispatching_failure(
+            StoringFile { invocation_id: invocation_id.clone(), provider: provider.clone(), file: self.file.clone() },
+            attempt,
+            |response| FileStored {
+                invocation_id: invocation_id.clone(),
+                provider: provider.clone(),
+                file: self.file.clone(),
+                response: response.clone(),
+            },
+            |failure| StoringFileFailed { invocation_id: invocation_id.clone(), provider: provider.clone(), file: self.file.clone(), failure },
+        )
+        .await
     }
 }
 
@@ -340,10 +363,11 @@ impl PendingFileOperation<()> {
         let manager = AiManager::current();
         let provider = file_provider(&manager, self.provider.as_deref())?;
         if manager.files_fake().is_some() {
-            manager.record_deletion(id);
-            return Ok(());
+            manager.record_deletion(id.clone());
+        } else {
+            file_gateway(&provider)?.delete_file(&provider, &id).await?;
         }
-        file_gateway(&provider)?.delete_file(&provider, &id).await
+        dispatch(FileDeleted { invocation_id: crate::support::uuid(), provider, file_id: id }).await
     }
 }
 

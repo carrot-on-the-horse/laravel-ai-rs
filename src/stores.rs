@@ -21,6 +21,10 @@ use crate::files::uploads::{RecordedUpload, StoredFileResponse};
 use crate::files::{Document, File, FileSource, Files};
 use crate::manager::AiManager;
 use crate::providers::Provider;
+use crate::events::{
+    AddingFileToStore, AddingFileToStoreFailed, CreatingStore, CreatingStoreFailed, FileAddedToStore, FileRemovedFromStore, RemovingFileFromStore,
+    RemovingFileFromStoreFailed, StoreCreated, StoreDeleted, dispatch, dispatching_failure,
+};
 use crate::Error;
 
 /// PHP's `StoreFileCounts`.
@@ -313,7 +317,26 @@ impl Store {
         if manager.stores_fake().is_some() {
             manager.record_store_addition(StoreFileAddition { store_id: self.id.clone(), file_id: file_id.clone(), file: added });
         }
-        let id = gateway(&manager, &self.provider)?.add_file(&self.provider, &self.id, &file_id, &metadata).await?;
+        let invocation_id = crate::support::uuid();
+        let id = dispatching_failure(
+            AddingFileToStore { invocation_id: invocation_id.clone(), provider: self.provider.clone(), store_id: self.id.clone(), file_id: file_id.clone() },
+            async { gateway(&manager, &self.provider)?.add_file(&self.provider, &self.id, &file_id, &metadata).await },
+            |document_id| FileAddedToStore {
+                invocation_id: invocation_id.clone(),
+                provider: self.provider.clone(),
+                store_id: self.id.clone(),
+                file_id: file_id.clone(),
+                document_id: document_id.clone(),
+            },
+            |failure| AddingFileToStoreFailed {
+                invocation_id: invocation_id.clone(),
+                provider: self.provider.clone(),
+                store_id: self.id.clone(),
+                file_id: file_id.clone(),
+                failure,
+            },
+        )
+        .await?;
         Ok(AddedDocumentResponse { id, file_id: Some(file_id) })
     }
 
@@ -323,7 +346,9 @@ impl Store {
         let id = self.id.clone();
         async move {
             let manager = AiManager::current();
-            gateway(&manager, &provider)?.list_files(&provider, &id).await
+            let gateway = gateway(&manager, &provider)
+                .map_err(|_| Error::Logic(format!("Provider [{}] does not support listing store files.", provider.name())))?;
+            gateway.list_files(&provider, &id).await
         }
     }
 
@@ -342,7 +367,26 @@ impl Store {
         if manager.stores_fake().is_some() {
             manager.record_store_removal(self.id.clone(), document.id.clone());
         }
-        let removed = gateway(&manager, &self.provider)?.remove_file(&self.provider, &self.id, &document.id).await?;
+        let invocation_id = crate::support::uuid();
+        let removing = |invocation_id: &str| RemovingFileFromStore {
+            invocation_id: invocation_id.into(),
+            provider: self.provider.clone(),
+            store_id: self.id.clone(),
+            document_id: document.id.clone(),
+        };
+        let removed = dispatching_failure(
+            removing(&invocation_id),
+            async { gateway(&manager, &self.provider)?.remove_file(&self.provider, &self.id, &document.id).await },
+            |_| {
+                let RemovingFileFromStore { invocation_id, provider, store_id, document_id } = removing(&invocation_id);
+                FileRemovedFromStore { invocation_id, provider, store_id, document_id }
+            },
+            |failure| {
+                let RemovingFileFromStore { invocation_id, provider, store_id, document_id } = removing(&invocation_id);
+                RemovingFileFromStoreFailed { invocation_id, provider, store_id, document_id, failure }
+            },
+        )
+        .await?;
         if delete_file && removed {
             let file_id = document.file_id.unwrap_or(document.id);
             Files::delete(file_id).provider(self.provider.name()).await?;
@@ -422,7 +466,9 @@ async fn delete_store(provider: &Arc<Provider>, store_id: &str) -> Result<bool, 
     if manager.stores_fake().is_some() {
         manager.record_store_deletion(store_id.to_string());
     }
-    gateway(&manager, provider)?.delete_store(provider, store_id).await
+    let deleted = gateway(&manager, provider)?.delete_store(provider, store_id).await?;
+    dispatch(StoreDeleted { invocation_id: crate::support::uuid(), provider: provider.clone(), store_id: store_id.to_string() }).await?;
+    Ok(deleted)
 }
 
 /// PHP's `Stores` facade.
@@ -589,10 +635,38 @@ impl PendingStoreCreation {
         if manager.stores_fake().is_some() {
             manager.record_store_creation(self.creation.clone());
         }
-        let creation = self.creation;
-        gateway(&manager, &provider)?
-            .create_store(&provider, &creation.name, creation.description.as_deref(), &creation.file_ids, creation.expires_when_idle_for)
-            .await
+        let StoreCreation { name, description, file_ids, expires_when_idle_for } = self.creation;
+        let invocation_id = crate::support::uuid();
+        dispatching_failure(
+            CreatingStore {
+                invocation_id: invocation_id.clone(),
+                provider: provider.clone(),
+                name: name.clone(),
+                description: description.clone(),
+                file_ids: file_ids.clone(),
+                expires_when_idle_for,
+            },
+            async { gateway(&manager, &provider)?.create_store(&provider, &name, description.as_deref(), &file_ids, expires_when_idle_for).await },
+            |store| StoreCreated {
+                invocation_id: invocation_id.clone(),
+                provider: provider.clone(),
+                name: name.clone(),
+                description: description.clone(),
+                file_ids: file_ids.clone(),
+                expires_when_idle_for,
+                store: store.clone(),
+            },
+            |failure| CreatingStoreFailed {
+                invocation_id: invocation_id.clone(),
+                provider: provider.clone(),
+                name: name.clone(),
+                description: description.clone(),
+                file_ids: file_ids.clone(),
+                expires_when_idle_for,
+                failure,
+            },
+        )
+        .await
     }
 }
 

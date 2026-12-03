@@ -441,3 +441,163 @@ operation_events!(AudioPrompt, AudioResponse, GeneratingAudio, AudioGenerated, A
 operation_events!(TranscriptionPrompt, TranscriptionResponse, GeneratingTranscription, TranscriptionGenerated, TranscriptionFailed, "a transcription");
 operation_events!(RerankingPrompt, RerankingResponse, Reranking, Reranked, RerankingFailed, "a reranking");
 operation_events!(ClassificationPrompt, ClassificationResponse, Classifying, Classified, ClassificationFailed, "a classification");
+
+/// PHP's `dispatchingFailure()` for an operation without a prompt: dispatch `starting`, run the
+/// attempt, then dispatch `done` with its result or `failed` with its error, which is returned.
+pub(crate) async fn dispatching_failure<T, S, D, F>(
+    starting: S,
+    attempt: impl std::future::Future<Output = Result<T, Error>>,
+    done: impl FnOnce(&T) -> D,
+    failed: impl FnOnce(Failure) -> F,
+) -> Result<T, Error>
+where
+    S: Send + Sync + 'static,
+    D: Send + Sync + 'static,
+    F: Send + Sync + 'static,
+{
+    dispatch(starting).await?;
+    match attempt.await {
+        Ok(result) => {
+            dispatch(done(&result)).await?;
+            Ok(result)
+        }
+        Err(error) => {
+            dispatch(failed((&error).into())).await?;
+            Err(error)
+        }
+    }
+}
+
+/// `StoringFile`: before a file is uploaded to a provider.
+#[derive(Debug, Clone)]
+pub struct StoringFile {
+    pub invocation_id: String,
+    pub provider: Arc<Provider>,
+    pub file: crate::files::File,
+}
+
+/// `FileStored`: after a provider stored a file.
+#[derive(Debug, Clone)]
+pub struct FileStored {
+    pub invocation_id: String,
+    pub provider: Arc<Provider>,
+    pub file: crate::files::File,
+    pub response: crate::files::StoredFileResponse,
+}
+
+/// `StoringFileFailed`: a provider failed to store a file.
+#[derive(Debug, Clone)]
+pub struct StoringFileFailed {
+    pub invocation_id: String,
+    pub provider: Arc<Provider>,
+    pub file: crate::files::File,
+    pub failure: Failure,
+}
+
+/// `FileDeleted`: after a provider deleted a file.
+#[derive(Debug, Clone)]
+pub struct FileDeleted {
+    pub invocation_id: String,
+    pub provider: Arc<Provider>,
+    pub file_id: String,
+}
+
+/// `CreatingStore`: before a provider is asked to create a vector store.
+#[derive(Debug, Clone)]
+pub struct CreatingStore {
+    pub invocation_id: String,
+    pub provider: Arc<Provider>,
+    pub name: String,
+    pub description: Option<String>,
+    pub file_ids: Vec<String>,
+    pub expires_when_idle_for: Option<std::time::Duration>,
+}
+
+/// `StoreCreated`: after a provider created a vector store.
+#[derive(Debug, Clone)]
+pub struct StoreCreated {
+    pub invocation_id: String,
+    pub provider: Arc<Provider>,
+    pub name: String,
+    pub description: Option<String>,
+    pub file_ids: Vec<String>,
+    pub expires_when_idle_for: Option<std::time::Duration>,
+    pub store: crate::stores::Store,
+}
+
+/// `CreatingStoreFailed`: a provider failed to create a vector store.
+#[derive(Debug, Clone)]
+pub struct CreatingStoreFailed {
+    pub invocation_id: String,
+    pub provider: Arc<Provider>,
+    pub name: String,
+    pub description: Option<String>,
+    pub file_ids: Vec<String>,
+    pub expires_when_idle_for: Option<std::time::Duration>,
+    pub failure: Failure,
+}
+
+/// `StoreDeleted`: after a provider deleted a vector store.
+#[derive(Debug, Clone)]
+pub struct StoreDeleted {
+    pub invocation_id: String,
+    pub provider: Arc<Provider>,
+    pub store_id: String,
+}
+
+/// `AddingFileToStore`: before a file is added to a vector store.
+#[derive(Debug, Clone)]
+pub struct AddingFileToStore {
+    pub invocation_id: String,
+    pub provider: Arc<Provider>,
+    pub store_id: String,
+    pub file_id: String,
+}
+
+/// `FileAddedToStore`: after a file was added to a vector store as a document.
+#[derive(Debug, Clone)]
+pub struct FileAddedToStore {
+    pub invocation_id: String,
+    pub provider: Arc<Provider>,
+    pub store_id: String,
+    pub file_id: String,
+    pub document_id: String,
+}
+
+/// `AddingFileToStoreFailed`: a provider failed to add a file to a vector store.
+#[derive(Debug, Clone)]
+pub struct AddingFileToStoreFailed {
+    pub invocation_id: String,
+    pub provider: Arc<Provider>,
+    pub store_id: String,
+    pub file_id: String,
+    pub failure: Failure,
+}
+
+/// `RemovingFileFromStore`: before a document is removed from a vector store.
+#[derive(Debug, Clone)]
+pub struct RemovingFileFromStore {
+    pub invocation_id: String,
+    pub provider: Arc<Provider>,
+    pub store_id: String,
+    pub document_id: String,
+}
+
+/// `FileRemovedFromStore`: after a document was removed from a vector store.
+#[derive(Debug, Clone)]
+pub struct FileRemovedFromStore {
+    pub invocation_id: String,
+    pub provider: Arc<Provider>,
+    pub store_id: String,
+    pub document_id: String,
+}
+
+/// `RemovingFileFromStoreFailed`: a provider failed to remove a document from a vector store.
+#[derive(Debug, Clone)]
+pub struct RemovingFileFromStoreFailed {
+    pub invocation_id: String,
+    pub provider: Arc<Provider>,
+    pub store_id: String,
+    pub document_id: String,
+    pub failure: Failure,
+}
