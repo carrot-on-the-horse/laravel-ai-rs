@@ -1,9 +1,11 @@
 //! Ported from tests/Feature/StoreFakeTest.php.
 //!
-//! Uploaded files reach the tests through a route, as an application receives them. Not
-//! ported: adding an upload that failed, which Laravel for Rust rejects before a handler runs,
-//! and the two Mockery tests for gateways and providers that cannot list documents (the
-//! `StoreGateway::list_files` default covers the first; Rust providers are not mockable).
+//! Uploaded files reach the tests through a route, as an application receives them. Laravel for
+//! Rust rejects an upload that failed before a handler runs, so "cannot add an uploaded file that
+//! failed to upload" adds an upload whose temporary file is gone, which can no longer be read.
+//!
+//! The two Mockery tests use a gateway that implements no `list_files`, and a store on a
+//! provider (named "custom") whose driver has no store gateway.
 
 mod common;
 
@@ -14,7 +16,9 @@ use laravel::http::client;
 use laravel::testing::prelude::*;
 use laravel::validation::{Valid, Validate};
 use laravel_ai_rs::files::{Document, FileSource, Files};
-use laravel_ai_rs::stores::{AddedFile, FakeStoreResponse, StoreDocument, StoreDocumentStatus};
+use laravel_ai_rs::manager::AiManager;
+use laravel_ai_rs::providers::Provider;
+use laravel_ai_rs::stores::{AddedFile, FakeStoreResponse, Store, StoreDocument, StoreDocumentStatus, StoreFileCounts};
 use laravel_ai_rs::{Error, Stores};
 use serde_json::{Map, Value, json};
 
@@ -35,11 +39,24 @@ async fn add_upload(Valid(form): Valid<Upload>) -> String {
     format!("{}|{}|{}|{}", stored.name().unwrap_or_default(), stored.mime_type().unwrap_or_default(), stored.text().trim(), local)
 }
 
+async fn add_unreadable_upload(Valid(form): Valid<Upload>) -> String {
+    Stores::fake(());
+    std::fs::remove_file(form.file.path()).unwrap();
+    match Stores::create("My Store").await.unwrap().add(&form.file).await {
+        Err(Error::InvalidArgument(message)) => message,
+        other => format!("expected an invalid argument error, got {other:?}"),
+    }
+}
+
 fn app() -> Application {
     common::configure()
+        .with_config(|config, _| {
+            config.section_mut::<laravel_ai_rs::config::AiConfig>().provider_mut("custom").insert("driver".into(), "anthropic".into());
+        })
         .with_routing(|routing, _| {
             routing.api(|route| {
                 route.post("/add", add_upload);
+                route.post("/add-unreadable", add_unreadable_upload);
             });
         })
         .create()
@@ -210,6 +227,15 @@ async fn an_added_fake_upload_can_still_be_read_after_the_upload_object_is_gone(
     assert!(response.text().contains("|I am an expense report.|"), "{}", response.text());
 }
 
+#[laravel::test(app = app)]
+async fn cannot_add_an_uploaded_file_that_failed_to_upload_to_store(app: Application) {
+    let attachment = client::Attachment::from_data("", "report.txt").mime("text/plain");
+
+    let response = app.post("/api/add-unreadable").attach("file", attachment).await;
+
+    assert_eq!(response.text(), "The uploaded file could not be read.");
+}
+
 // File assertions.
 
 #[laravel::test(app = app)]
@@ -351,4 +377,50 @@ async fn an_unknown_fake_store_has_no_documents(_app: Application) {
     Stores::fake(());
 
     assert!(Stores::get("vs_unknown").await.unwrap().documents().await.unwrap().is_empty());
+}
+
+/// A store gateway without `list_files`.
+struct UnlistableGateway;
+
+#[async_trait::async_trait]
+impl laravel_ai_rs::stores::StoreGateway for UnlistableGateway {
+    async fn get_store(&self, _: &std::sync::Arc<Provider>, _: &str) -> Result<Store, Error> {
+        unimplemented!()
+    }
+
+    async fn create_store(&self, _: &std::sync::Arc<Provider>, _: &str, _: Option<&str>, _: &[String], _: Option<Duration>) -> Result<Store, Error> {
+        unimplemented!()
+    }
+
+    async fn add_file(&self, _: &Provider, _: &str, _: &str, _: &Map<String, Value>) -> Result<String, Error> {
+        unimplemented!()
+    }
+
+    async fn remove_file(&self, _: &Provider, _: &str, _: &str) -> Result<bool, Error> {
+        unimplemented!()
+    }
+
+    async fn delete_store(&self, _: &Provider, _: &str) -> Result<bool, Error> {
+        unimplemented!()
+    }
+}
+
+#[laravel::test(app = app)]
+async fn listing_documents_throws_when_the_store_gateway_cannot_list_them(_app: Application) {
+    use laravel_ai_rs::stores::StoreGateway;
+
+    let provider = AiManager::current().text_provider("openai").unwrap();
+
+    let result = UnlistableGateway.list_files(&provider, "vs_1").await;
+
+    assert!(matches!(&result, Err(Error::Logic(message)) if message == "Provider [openai] does not support listing store files."), "{result:?}");
+}
+
+#[laravel::test(app = app)]
+async fn listing_documents_throws_when_the_store_provider_cannot_list_them(_app: Application) {
+    let provider = AiManager::current().text_provider("custom").unwrap();
+
+    let result = Store::new(provider, "vs_1", Some("Store"), StoreFileCounts::new(0, 0, 0), true).documents().await;
+
+    assert!(matches!(&result, Err(Error::Logic(message)) if message == "Provider [custom] does not support listing store files."), "{result:?}");
 }
