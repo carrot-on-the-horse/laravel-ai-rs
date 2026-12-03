@@ -21,6 +21,7 @@ pub mod options;
 mod structured;
 pub mod approvals;
 pub mod text_loop;
+pub mod typesafe;
 pub mod xai;
 pub mod azure;
 pub mod bedrock;

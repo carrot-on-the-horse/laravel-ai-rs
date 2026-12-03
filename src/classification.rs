@@ -539,6 +539,21 @@ async fn attempt_classification(manager: &AiManager, prompt: &ClassificationProm
         .await
 }
 
+/// PHP's `AnswersQuestions::mapQuestion()`.
+pub(crate) fn map_question(question: &Question) -> Value {
+    match question {
+        Question::Boolean { instructions, criteria } => {
+            let mut mapped = serde_json::json!({"type": "noul", "instructions": instructions});
+            if let Some(criteria) = criteria {
+                mapped["criteria"] = Value::Object(criteria.clone());
+            }
+            mapped
+        }
+        Question::Choice { instructions, options } => serde_json::json!({"type": "choice", "instructions": instructions, "criteria": options}),
+        Question::Score { instructions, levels } => serde_json::json!({"type": "score", "instructions": instructions, "criteria": levels}),
+    }
+}
+
 /// PHP's `AnswersQuestions::mapAnswer()`: a provider's answer, or `None` for unknown types.
 pub(crate) fn map_answer(answer: &Value, question: Option<&Question>) -> Option<Answer> {
     let number = |key: &str| answer.get(key).and_then(Value::as_f64);

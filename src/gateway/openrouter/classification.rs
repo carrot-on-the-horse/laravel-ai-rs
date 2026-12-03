@@ -6,7 +6,7 @@ use base64::engine::general_purpose::STANDARD;
 use indexmap::IndexMap;
 use serde_json::{Map, Value, json};
 
-use crate::classification::{ClassificationAttachment, ClassificationGateway, ClassificationResponse, Question, map_answer, resolve_inline_image};
+use crate::classification::{ClassificationAttachment, ClassificationGateway, ClassificationResponse, Question, map_answer, map_question, resolve_inline_image};
 use crate::gateway::http::{FailoverErrors, with_error_handling};
 use crate::lab::Lab;
 use crate::providers::Provider;
@@ -82,19 +82,4 @@ async fn state_with_images(state: &Value, attachments: &[ClassificationAttachmen
         items.push(Value::Object(part));
     }
     Ok(Value::Array(items))
-}
-
-/// PHP's `AnswersQuestions::mapQuestion()`.
-fn map_question(question: &Question) -> Value {
-    match question {
-        Question::Boolean { instructions, criteria } => {
-            let mut mapped = json!({"type": "noul", "instructions": instructions});
-            if let Some(criteria) = criteria {
-                mapped["criteria"] = Value::Object(criteria.clone());
-            }
-            mapped
-        }
-        Question::Choice { instructions, options } => json!({"type": "choice", "instructions": instructions, "criteria": options}),
-        Question::Score { instructions, levels } => json!({"type": "score", "instructions": instructions, "criteria": levels}),
-    }
 }
