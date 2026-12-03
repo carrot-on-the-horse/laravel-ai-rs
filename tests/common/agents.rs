@@ -13,7 +13,7 @@ fn options(value: Value) -> Option<Map<String, Value>> {
     value.as_object().cloned()
 }
 
-#[derive(Default)]
+#[derive(Default, Clone, Copy)]
 pub struct AssistantAgent;
 
 impl Agent for AssistantAgent {
@@ -670,5 +670,27 @@ impl Agent for SupportTitleAgent {
 
     fn model(&self) -> Option<String> {
         Some("llama-3.1-8b-instant".into())
+    }
+}
+
+/// tests/Fixtures/Agents/NamedToolAgent.php
+#[allow(dead_code)]
+pub struct NamedToolAgent {
+    pub tool_name: String,
+}
+
+impl Default for NamedToolAgent {
+    fn default() -> Self {
+        Self { tool_name: "custom_named_tool".into() }
+    }
+}
+
+impl Agent for NamedToolAgent {
+    fn instructions(&self) -> String {
+        "You are a helpful assistant.".into()
+    }
+
+    fn tools(&self) -> Vec<Arc<dyn Tool>> {
+        vec![Arc::new(NamedTool::new(&self.tool_name))]
     }
 }

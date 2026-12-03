@@ -23,6 +23,8 @@ pub struct AgentPrompt {
     pub approval_decisions: Option<crate::approvals::Decisions>,
     /// The ad-hoc history sent ahead of the prompt (PHP's `withMessages()`), if any.
     pub messages: Option<Vec<crate::messages::Message>>,
+    /// The tools for this run, or `None` for the tools the agent declares.
+    pub tools: Option<Vec<Arc<dyn crate::tool::Tool>>>,
 }
 
 impl std::fmt::Debug for AgentPrompt {
@@ -43,6 +45,20 @@ impl AgentPrompt {
     }
 
     /// PHP's `$prompt->contains($text)`.
+    /// A copy of the prompt with these tools for its run. A resume keeps its tools, which must
+    /// match the ones its paused turn was validated against.
+    pub fn with_tools(&self, tools: impl IntoIterator<Item = Arc<dyn crate::tool::Tool>>) -> Self {
+        if self.has_approval_decisions() {
+            return self.clone();
+        }
+        Self { tools: Some(tools.into_iter().collect()), ..self.clone() }
+    }
+
+    /// The tools the run uses: the prompt's own, else the agent's.
+    pub fn tools(&self) -> Vec<Arc<dyn crate::tool::Tool>> {
+        self.tools.clone().unwrap_or_else(|| self.agent.tools())
+    }
+
     pub fn has_approval_decisions(&self) -> bool {
         self.approval_decisions.is_some()
     }

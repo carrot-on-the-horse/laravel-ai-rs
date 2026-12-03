@@ -205,16 +205,31 @@ pub trait Agent: Send + Sync + 'static {
 /// An agent with tools or middleware set on the instance, like the PHP fixtures'
 /// `withTools()` / `withMiddleware()`. Fakes and recorded prompts still apply to the inner
 /// agent's type.
+#[derive(Clone)]
 pub struct Configured<A: Agent> {
     inner: A,
-    tools: Option<Vec<Arc<dyn Tool>>>,
+    tools: Option<RuntimeTools>,
     middleware: Option<Vec<Arc<dyn StepMiddleware>>>,
+}
+
+/// Runtime tools: given the tools the agent declares, the tools it runs with.
+type RuntimeTools = Arc<dyn Fn(Vec<Arc<dyn Tool>>) -> Vec<Arc<dyn Tool>> + Send + Sync>;
+
+fn replacing(tools: impl IntoIterator<Item = Arc<dyn Tool>>) -> RuntimeTools {
+    let tools: Vec<Arc<dyn Tool>> = tools.into_iter().collect();
+    Arc::new(move |_| tools.clone())
 }
 
 /// `with_tools` / `with_middleware` on any agent.
 pub trait AgentExt: Agent + Sized {
+    /// Replace the tools the agent declares (PHP's `withTools([...])`).
     fn with_tools(self, tools: impl IntoIterator<Item = Arc<dyn Tool>>) -> Configured<Self> {
-        Configured { inner: self, tools: Some(tools.into_iter().collect()), middleware: None }
+        Configured { inner: self, tools: Some(replacing(tools)), middleware: None }
+    }
+
+    /// Derive the tools from the ones the agent declares (PHP's `withTools(fn (array $tools) => ...)`).
+    fn with_tools_from(self, tools: impl Fn(Vec<Arc<dyn Tool>>) -> Vec<Arc<dyn Tool>> + Send + Sync + 'static) -> Configured<Self> {
+        Configured { inner: self, tools: Some(Arc::new(tools)), middleware: None }
     }
 
     fn with_middleware(self, middleware: impl IntoIterator<Item = Arc<dyn StepMiddleware>>) -> Configured<Self> {
@@ -226,7 +241,12 @@ impl<A: Agent + Sized> AgentExt for A {}
 
 impl<A: Agent> Configured<A> {
     pub fn with_tools(mut self, tools: impl IntoIterator<Item = Arc<dyn Tool>>) -> Self {
-        self.tools = Some(tools.into_iter().collect());
+        self.tools = Some(replacing(tools));
+        self
+    }
+
+    pub fn with_tools_from(mut self, tools: impl Fn(Vec<Arc<dyn Tool>>) -> Vec<Arc<dyn Tool>> + Send + Sync + 'static) -> Self {
+        self.tools = Some(Arc::new(tools));
         self
     }
 
@@ -266,7 +286,10 @@ impl<A: Agent> Agent for Configured<A> {
         self.inner.messages()
     }
     fn tools(&self) -> Vec<Arc<dyn Tool>> {
-        self.tools.clone().unwrap_or_else(|| self.inner.tools())
+        match &self.tools {
+            Some(tools) => tools(self.inner.tools()),
+            None => self.inner.tools(),
+        }
     }
     fn schema(&self) -> Option<Vec<(String, Type)>> {
         self.inner.schema()

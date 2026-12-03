@@ -321,6 +321,7 @@ impl PendingAgentPrompt {
             parent_tool_invocation_id,
             approval_decisions: self.decisions.clone(),
             messages: self.messages.clone(),
+            tools: None,
         })
     }
 }
@@ -378,7 +379,7 @@ impl PendingAgentStream {
         let validated = match &prompts[0].approval_decisions {
             Some(decisions) => {
                 let messages = prompt_messages(&prompts[0]);
-                let tools = prompts[0].agent.tools();
+                let tools = prompts[0].tools();
                 if resumes_approval(&manager, &prompts[0], &messages, &tools) {
                     Some(validate_approval(decisions, &messages, &tools)?)
                 } else {
@@ -521,7 +522,7 @@ fn stream_prompt(
         manager.record_prompt(prompt.clone());
     }
     let agent = prompt.agent.clone();
-    let resume = resume_for(manager, &prompt, &prompt_messages(&prompt), &agent.tools(), resolved).map(|mut resume| {
+    let resume = resume_for(manager, &prompt, &prompt_messages(&prompt), &prompt.tools(), resolved).map(|mut resume| {
         resume.validated = validated;
         resume
     });
@@ -532,7 +533,7 @@ fn stream_prompt(
             model: prompt.model.clone(),
             instructions: Some(agent.instructions()),
             messages: prompt_messages(&prompt),
-            tools: agent.tools(),
+            tools: prompt.tools(),
             schema: None,
             options: Some(TextGenerationOptions::for_agent(agent.clone())),
             timeout: Some(prompt.timeout),
@@ -586,7 +587,7 @@ async fn generate_prompt(
     let messages = prompt_messages(&prompt);
     let schema = agent.schema();
     let has_schema = schema.as_ref().is_some_and(|properties| !properties.is_empty());
-    let tools = agent.tools();
+    let tools = prompt.tools();
     let resume = resume_for(manager, &prompt, &messages, &tools, resolved);
 
     let response = TextGenerationLoop::new(prompt.provider.gateway())
@@ -595,7 +596,7 @@ async fn generate_prompt(
             model: prompt.model.clone(),
             instructions: Some(agent.instructions()),
             messages,
-            tools: agent.tools(),
+            tools: tools.clone(),
             schema,
             options: Some(TextGenerationOptions::for_agent(agent.clone())),
             timeout: Some(prompt.timeout),

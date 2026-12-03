@@ -102,6 +102,7 @@ fn prompt(text: &str, decisions: Option<Decisions>) -> AgentPrompt {
         parent_tool_invocation_id: None,
         approval_decisions: decisions,
         messages: None,
+        tools: None,
     }
 }
 
