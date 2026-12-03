@@ -23,6 +23,7 @@ pub mod approvals;
 pub mod text_loop;
 pub mod xai;
 pub mod azure;
+pub mod bedrock;
 
 pub use structured::decode_structured_output;
 

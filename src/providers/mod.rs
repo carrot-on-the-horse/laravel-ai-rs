@@ -75,6 +75,7 @@ impl Provider {
             "mistral" => "mistral-embed-2312",
             "ollama" => "nomic-embed-text",
             "openrouter" => "google/gemini-embedding-001",
+            "bedrock" => "amazon.titan-embed-text-v2:0",
             _ => "",
         }
         .to_string()
@@ -89,6 +90,7 @@ impl Provider {
             "voyageai" => 1024,
             "jina" => 2048,
             "mistral" => 1024,
+            "bedrock" => 1024,
             "ollama" => 0,
             "openai-compatible" => 0,
             _ => 1536,
@@ -219,6 +221,7 @@ impl Provider {
             "gemini" => "gemini-3.1-flash-image",
             "xai" => "grok-imagine-image-2.0",
             "openrouter" => "google/gemini-3.1-flash-image",
+            "bedrock" => "amazon.nova-canvas-v1:0",
             _ => "",
         }
         .to_string()
@@ -265,6 +268,21 @@ impl Provider {
                 if let Some(resolution) = resolution {
                     options.insert("resolution".into(), resolution.into());
                 }
+            }
+            "bedrock" => {
+                let quality = match quality {
+                    Some("high" | "premium") => "premium",
+                    None | Some("low" | "medium" | "standard") => "standard",
+                    Some(other) => other,
+                };
+                let size = match size {
+                    Some("2:3") => "768x1152",
+                    Some("3:2") => "1152x768",
+                    None | Some("1:1") => "1024x1024",
+                    Some(other) => other,
+                };
+                options.insert("quality".into(), quality.into());
+                options.insert("size".into(), size.into());
             }
             _ => {
                 let size = size.map(|size| match size {
@@ -347,6 +365,9 @@ fn default_text_model(driver: &str, kind: &str) -> &'static str {
         ("openrouter", "cheapest") => "anthropic/claude-haiku-5.5",
         ("openrouter", "smartest") => "anthropic/claude-fable-5.2",
         ("openrouter", _) => "anthropic/claude-sonnet-5.5",
+        ("bedrock", "cheapest") => "global.anthropic.claude-haiku-5-5",
+        ("bedrock", "smartest") => "global.anthropic.claude-opus-5-5",
+        ("bedrock", _) => "global.anthropic.claude-sonnet-5-5",
         _ => "",
     }
 }

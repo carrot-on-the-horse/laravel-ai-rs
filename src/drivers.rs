@@ -22,6 +22,7 @@ pub(crate) fn text_gateway(driver: &str, _settings: &Map<String, Value>) -> Opti
         "azure" => Some(Arc::new(crate::gateway::azure::AzureOpenAiGateway::new())),
         "openrouter" => Some(Arc::new(crate::gateway::openrouter::OpenRouterGateway::new())),
         "open-responses" => Some(Arc::new(crate::gateway::open_responses::OpenResponsesGateway::new())),
+        "bedrock" => Some(Arc::new(crate::gateway::bedrock::BedrockGateway::new())),
         _ => None,
     }
 }
@@ -38,6 +39,7 @@ pub(crate) fn embedding_gateway(driver: &str) -> Option<Arc<dyn EmbeddingGateway
         "openai-compatible" => Some(Arc::new(crate::gateway::openai_compatible::OpenAiCompatibleGateway::new())),
         "azure" => Some(Arc::new(crate::gateway::azure::AzureOpenAiGateway::new())),
         "openrouter" => Some(Arc::new(crate::gateway::openrouter::OpenRouterGateway::new())),
+        "bedrock" => Some(Arc::new(crate::gateway::bedrock::BedrockGateway::new())),
         _ => None,
     }
 }
@@ -49,6 +51,7 @@ pub(crate) fn image_gateway(driver: &str) -> Option<Arc<dyn crate::image::ImageG
         "xai" => Some(Arc::new(crate::gateway::xai::XaiImageGateway)),
         "azure" => Some(Arc::new(crate::gateway::azure::AzureOpenAiGateway::new())),
         "openrouter" => Some(Arc::new(crate::gateway::openrouter::OpenRouterGateway::new())),
+        "bedrock" => Some(Arc::new(crate::gateway::bedrock::BedrockGateway::new())),
         _ => None,
     }
 }
@@ -109,6 +112,7 @@ pub(crate) fn reranking_gateway(driver: &str) -> Option<Arc<dyn crate::reranking
         "jina" => Some(Arc::new(crate::gateway::jina::JinaGateway)),
         "voyageai" => Some(Arc::new(crate::gateway::voyageai::VoyageAiGateway)),
         "openrouter" => Some(Arc::new(crate::gateway::openrouter::OpenRouterGateway::new())),
+        "bedrock" => Some(Arc::new(crate::gateway::bedrock::BedrockGateway::new())),
         _ => None,
     }
 }
