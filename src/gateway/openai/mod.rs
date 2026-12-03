@@ -1,6 +1,8 @@
 //! The OpenAI Responses API gateway (PHP's `Laravel\Ai\Gateway\OpenAi\OpenAiGateway`).
 
 mod attachments;
+mod classification;
+pub use classification::{OpenAiClassificationGateway, OpenAiCompatibleClassificationGateway};
 mod files;
 mod request;
 mod response;

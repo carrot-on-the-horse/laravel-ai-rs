@@ -1,12 +1,14 @@
-//! PHP's `OpenAiCompatibleClassificationGateway`: OpenAI's `decisions` endpoint
-//! (`OpenAiClassificationGateway`) on the configured OpenAI-compatible URL.
+//! PHP's `OpenAiClassificationGateway`: OpenAI's `decisions` endpoint, also served on an
+//! OpenAI-compatible URL by `OpenAiCompatibleClassificationGateway`, which extends it with only a
+//! different client.
 
 use std::collections::BTreeMap;
 
 use indexmap::IndexMap;
 use serde_json::{Map, Value, json};
 
-use super::OpenAiCompatibleGateway;
+use laravel::http::client::PendingRequest;
+
 use crate::classification::{
     Answer, BooleanAnswer, ChoiceAnswer, ClassificationAttachment, ClassificationGateway, ClassificationResponse, Question, ScoreAnswer,
     resolve_inline_image, state_text,
@@ -19,14 +21,37 @@ use crate::Error;
 
 const FORMATS: &[(&str, &str)] = &[("image/jpeg", "JPEG"), ("image/png", "PNG"), ("image/gif", "GIF"), ("image/webp", "WebP")];
 
+/// Answers classification questions with OpenAI's `decisions` endpoint.
+#[derive(Debug, Clone, Default)]
+pub struct OpenAiClassificationGateway;
+
+impl FailoverErrors for OpenAiClassificationGateway {}
+
 /// Answers classification questions with an OpenAI-compatible `decisions` endpoint.
 #[derive(Debug, Clone, Default)]
 pub struct OpenAiCompatibleClassificationGateway;
 
 impl FailoverErrors for OpenAiCompatibleClassificationGateway {}
 
+/// A gateway that serves the `decisions` endpoint through its own client.
+pub(crate) trait DecisionsClient: FailoverErrors + Clone + Send + Sync + 'static {
+    fn decisions_client(provider: &Provider, timeout: u64) -> Result<PendingRequest, Error>;
+}
+
+impl DecisionsClient for OpenAiClassificationGateway {
+    fn decisions_client(provider: &Provider, timeout: u64) -> Result<PendingRequest, Error> {
+        Ok(super::OpenAiGateway::client(provider, Some(timeout)))
+    }
+}
+
+impl DecisionsClient for OpenAiCompatibleClassificationGateway {
+    fn decisions_client(provider: &Provider, timeout: u64) -> Result<PendingRequest, Error> {
+        crate::gateway::openai_compatible::OpenAiCompatibleGateway::http(provider, Some(timeout))
+    }
+}
+
 #[async_trait::async_trait]
-impl ClassificationGateway for OpenAiCompatibleClassificationGateway {
+impl<G: DecisionsClient> ClassificationGateway for G {
     async fn classify(
         &self,
         provider: &Provider,
@@ -44,7 +69,7 @@ impl ClassificationGateway for OpenAiCompatibleClassificationGateway {
         body.insert("input".into(), input);
         body.insert("questions".into(), questions.iter().map(|(name, question)| map_question(name, question)).collect::<Vec<_>>().into());
 
-        let request = OpenAiCompatibleGateway::http(provider, Some(timeout))?.post("decisions").json(&body);
+        let request = Self::decisions_client(provider, timeout)?.post("decisions").json(&body);
         let response = with_error_handling(self, provider.name(), request).await?;
         let data: Value = response.json().unwrap_or_default();
 

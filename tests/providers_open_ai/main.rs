@@ -6,6 +6,7 @@ mod common;
 mod agent_fake;
 mod audio;
 mod base_url;
+mod classification;
 mod embedding;
 mod encrypted_reasoning;
 mod error_handling;

@@ -84,6 +84,7 @@ pub(crate) fn transcription_gateway(driver: &str) -> Option<Arc<dyn crate::trans
 pub(crate) fn classification_gateway(driver: &str) -> Option<Arc<dyn crate::classification::ClassificationGateway>> {
     match driver {
         "gemini" => Some(Arc::new(crate::gateway::gemini::GeminiGateway::new())),
+        "openai" => Some(Arc::new(crate::gateway::openai::OpenAiClassificationGateway)),
         "openai-compatible" => Some(Arc::new(crate::gateway::openai_compatible::OpenAiCompatibleClassificationGateway)),
         "openrouter" => Some(Arc::new(crate::gateway::openrouter::OpenRouterClassificationGateway)),
         "typesafe" => Some(Arc::new(crate::gateway::typesafe::TypeSafeGateway)),
