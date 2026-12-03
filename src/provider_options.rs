@@ -68,6 +68,14 @@ pub(crate) enum ForProvider {
 }
 
 impl ForProvider {
+    /// PHP's `queuedProviderOptions()`: the options given as a value; a closure can't be queued.
+    pub(crate) fn queueable(&self) -> Map<String, Value> {
+        match self {
+            ForProvider::Fixed(map) => map.clone(),
+            _ => Map::new(),
+        }
+    }
+
     pub(crate) fn resolve(&self, provider: &Provider) -> Map<String, Value> {
         match self {
             ForProvider::None => Map::new(),

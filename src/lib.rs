@@ -30,6 +30,7 @@ pub mod provider_options;
 pub mod provider_tools;
 pub mod providers;
 pub mod queued;
+pub mod queued_generation;
 pub mod reranking;
 pub mod responses;
 pub mod schema;
