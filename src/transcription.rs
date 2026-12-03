@@ -360,7 +360,7 @@ async fn provider_transcription(manager: &AiManager, prompt: TranscriptionPrompt
 }
 
 /// PHP's `ResolvesAudioFilenames::audioFilename()`.
-pub(crate) fn audio_filename(audio: &File, mime: Option<&str>) -> String {
+pub fn audio_filename(audio: &File, mime: Option<&str>) -> String {
     if let Some(name) = audio.name().filter(|n| !n.is_empty()) {
         return name;
     }

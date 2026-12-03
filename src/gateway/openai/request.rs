@@ -137,7 +137,7 @@ fn map_tool_choice(choice: &ToolChoice) -> Value {
 /// Map the given tools to OpenAI function definitions.
 /// PHP's `MapsTools::mapTools()`: function tools, provider tools, and tool searches with
 /// their deferred tools.
-fn map_tools(tools: &[std::sync::Arc<dyn Tool>], provider: &Provider, stateless: bool) -> Result<Vec<Value>, Error> {
+pub fn map_tools(tools: &[std::sync::Arc<dyn Tool>], provider: &Provider, stateless: bool) -> Result<Vec<Value>, Error> {
     let mut mapped = Vec::new();
     for tool in tools {
         match tool.provider_tool() {

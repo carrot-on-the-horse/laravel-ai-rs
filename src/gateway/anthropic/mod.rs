@@ -6,6 +6,9 @@ mod response;
 pub mod schema_sanitizer;
 mod stream;
 
+/// PHP's Anthropic `MapsTools::mapTools()`.
+pub use request::map_tools;
+
 use std::sync::Arc;
 
 use laravel::http::client::PendingRequest;

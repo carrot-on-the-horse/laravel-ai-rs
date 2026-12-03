@@ -1,81 +1,305 @@
-//! Authenticating Bedrock requests (PHP's `CreatesBedrockClient::resolveAuthConfig()`): a
-//! Bedrock API key as a bearer token, or AWS Signature Version 4 with static or environment
-//! credentials. The signing uses `sha2` with a hand-rolled HMAC, so no AWS SDK is needed.
+//! Authenticating Bedrock requests (PHP's `CreatesBedrockClient`): a Bedrock API key as a
+//! bearer token, or AWS Signature Version 4 with static, environment or assumed-role
+//! credentials. The signing uses `sha2` with a hand-rolled HMAC, and roles are assumed with
+//! the STS query API, so no AWS SDK is needed.
 
+use std::collections::HashMap;
+use std::sync::{Arc, LazyLock, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
+use super::settings::{AssumeRoleSettings, BedrockSettings};
+use crate::gateway::http::create_client;
 use crate::providers::Provider;
 use crate::Error;
 
 /// AWS credentials for Signature Version 4.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct Credentials {
+pub struct Credentials {
     pub access_key_id: String,
     pub secret_access_key: String,
     pub session_token: Option<String>,
 }
 
-/// How a request to Bedrock is authenticated.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum Auth {
+/// PHP's `resolveAuthConfig()` result: how a Bedrock client authenticates.
+#[derive(Debug, Clone)]
+pub enum AuthConfig {
+    /// A Bedrock API key, sent as a bearer token.
     Bearer(String),
-    SigV4(Credentials),
-    /// No credentials: the request is sent unsigned (AWS rejects it).
-    Anonymous,
+    /// Static IAM credentials.
+    Static(Credentials),
+    /// Credentials of an assumed role, fetched from STS and memoized.
+    AssumeRole(Arc<AssumeRoleProvider>),
+    /// The default credential chain (PHP's empty config); here the `AWS_*` environment variables.
+    DefaultChain,
+    /// No credentials (PHP's `'credentials' => false`): requests are sent unsigned.
+    Disabled,
 }
 
-fn setting<'a>(provider: &'a Provider, key: &str) -> Option<&'a str> {
-    provider.config().get(key).and_then(Value::as_str).filter(|value| !value.is_empty())
-}
-
-/// PHP's `filter_var(..., FILTER_VALIDATE_BOOL)` for a setting that defaults to true.
-fn enabled(value: Option<&Value>) -> bool {
-    match value {
-        None | Some(Value::Null) => true,
-        Some(Value::Bool(enabled)) => *enabled,
-        Some(Value::Number(n)) => n.as_f64() != Some(0.0),
-        Some(Value::String(s)) => !matches!(s.trim().to_ascii_lowercase().as_str(), "0" | "false" | "off" | "no" | ""),
-        Some(_) => true,
+impl AuthConfig {
+    /// The credentials to sign with, or `None` for a bearer token or unsigned request.
+    pub async fn credentials(&self) -> Result<Option<Credentials>, Error> {
+        Ok(match self {
+            AuthConfig::Bearer(_) | AuthConfig::Disabled => None,
+            AuthConfig::Static(credentials) => Some(credentials.clone()),
+            AuthConfig::AssumeRole(provider) => Some(provider.credentials().await?),
+            AuthConfig::DefaultChain => environment_credentials(),
+        })
     }
 }
 
-/// PHP's `resolveAuthConfig()`.
-pub(crate) fn resolve(provider: &Provider) -> Result<Auth, Error> {
-    if let Some(key) = setting(provider, "key") {
-        return Ok(Auth::Bearer(key.to_string()));
-    }
-
-    if provider.config().get("assume_role").and_then(|role| role.get("arn")).and_then(Value::as_str).is_some_and(|arn| !arn.is_empty()) {
-        return Err(Error::Runtime(format!(
-            "The [{}] Bedrock provider cannot assume a role: STS role assumption is not supported. Configure a Bedrock API key or static credentials instead.",
-            provider.name()
-        )));
-    }
-
-    if let (Some(access_key_id), Some(secret_access_key)) = (setting(provider, "access_key_id"), setting(provider, "secret_access_key")) {
-        return Ok(Auth::SigV4(Credentials {
-            access_key_id: access_key_id.into(),
-            secret_access_key: secret_access_key.into(),
-            session_token: setting(provider, "session_token").map(str::to_string),
-        }));
-    }
-
-    if !enabled(provider.config().get("use_default_credential_provider")) {
-        return Ok(Auth::Anonymous);
-    }
-
-    // The default credential chain, as far as the environment goes.
-    let env = |key: &str| std::env::var(key).ok().filter(|value| !value.is_empty());
-    Ok(match (env("AWS_ACCESS_KEY_ID"), env("AWS_SECRET_ACCESS_KEY")) {
-        (Some(access_key_id), Some(secret_access_key)) => {
-            Auth::SigV4(Credentials { access_key_id, secret_access_key, session_token: env("AWS_SESSION_TOKEN") })
+impl PartialEq for AuthConfig {
+    fn eq(&self, other: &Self) -> bool {
+        match (self, other) {
+            (AuthConfig::Bearer(a), AuthConfig::Bearer(b)) => a == b,
+            (AuthConfig::Static(a), AuthConfig::Static(b)) => a == b,
+            (AuthConfig::AssumeRole(a), AuthConfig::AssumeRole(b)) => Arc::ptr_eq(a, b),
+            (AuthConfig::DefaultChain, AuthConfig::DefaultChain) | (AuthConfig::Disabled, AuthConfig::Disabled) => true,
+            _ => false,
         }
-        _ => Auth::Anonymous,
-    })
+    }
 }
+
+/// The default credential chain, as far as the environment goes.
+fn environment_credentials() -> Option<Credentials> {
+    let env = |key: &str| std::env::var(key).ok().filter(|value| !value.is_empty());
+    Some(Credentials { access_key_id: env("AWS_ACCESS_KEY_ID")?, secret_access_key: env("AWS_SECRET_ACCESS_KEY")?, session_token: env("AWS_SESSION_TOKEN") })
+}
+
+/// PHP's `resolveAuthConfig()`: a bearer token wins, then an assumed role, then the source
+/// credentials.
+pub fn resolve(provider: &Provider) -> AuthConfig {
+    let settings = BedrockSettings::from_provider(provider);
+    if let Some(key) = &settings.credentials.key {
+        return AuthConfig::Bearer(key.clone());
+    }
+    if settings.assume_role.arn.is_some() {
+        return AuthConfig::AssumeRole(assume_role_provider(provider, &settings));
+    }
+    resolve_source(&settings)
+}
+
+/// PHP's `resolveSourceAuthConfig()`: static credentials, else the default chain unless it is
+/// disabled.
+pub fn resolve_source(settings: &BedrockSettings) -> AuthConfig {
+    let credentials = &settings.credentials;
+    if let (Some(access_key_id), Some(secret_access_key)) = (&credentials.access_key_id, &credentials.secret_access_key) {
+        return AuthConfig::Static(Credentials {
+            access_key_id: access_key_id.clone(),
+            secret_access_key: secret_access_key.clone(),
+            session_token: credentials.session_token.clone(),
+        });
+    }
+    if !settings.use_default_credential_provider {
+        // Disabling the default chain without static credentials leaves an assume-role source empty; STS will reject it.
+        return AuthConfig::Disabled;
+    }
+    AuthConfig::DefaultChain
+}
+
+/// The memoized assume role providers, keyed by the provider's whole configuration.
+static ASSUME_ROLE_PROVIDERS: LazyLock<Mutex<HashMap<String, Arc<AssumeRoleProvider>>>> = LazyLock::new(Mutex::default);
+
+fn assume_role_provider(provider: &Provider, settings: &BedrockSettings) -> Arc<AssumeRoleProvider> {
+    let key = Value::Object(provider.config().clone()).to_string();
+    let mut providers = ASSUME_ROLE_PROVIDERS.lock().unwrap_or_else(|e| e.into_inner());
+    providers
+        .entry(key)
+        .or_insert_with(|| {
+            Arc::new(AssumeRoleProvider {
+                source: resolve_source(settings),
+                region: settings.region.clone(),
+                parameters: assume_role_parameters(&settings.assume_role),
+                cached: Mutex::default(),
+            })
+        })
+        .clone()
+}
+
+/// PHP's `assumeRoleParameters()`: the STS `AssumeRole` parameters, without empty ones.
+fn assume_role_parameters(role: &AssumeRoleSettings) -> Vec<(String, String)> {
+    let mut parameters = vec![
+        ("RoleArn".to_string(), role.arn.clone().unwrap_or_default()),
+        ("RoleSessionName".to_string(), role.session_name.clone().unwrap_or_else(|| "laravel-ai-bedrock".into())),
+    ];
+    if let Some(duration) = role.duration_seconds.filter(|d| *d > 0) {
+        parameters.push(("DurationSeconds".into(), duration.to_string()));
+    }
+    if let Some(external_id) = &role.external_id {
+        parameters.push(("ExternalId".into(), external_id.clone()));
+    }
+    parameters
+}
+
+/// Assumes a role through STS and memoizes its credentials until shortly before they expire
+/// (PHP's memoized `AssumeRoleCredentialProvider`).
+#[derive(Debug)]
+pub struct AssumeRoleProvider {
+    /// The credentials STS is called with (PHP's `resolveSourceAuthConfig()`).
+    pub source: AuthConfig,
+    pub region: String,
+    /// The `AssumeRole` parameters, in request order.
+    pub parameters: Vec<(String, String)>,
+    cached: Mutex<Option<(Credentials, Option<u64>)>>,
+}
+
+impl AssumeRoleProvider {
+    /// The assumed role's credentials, from STS the first time and again once they expire.
+    pub async fn credentials(&self) -> Result<Credentials, Error> {
+        let now = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+        if let Some((credentials, expires)) = self.cached.lock().unwrap_or_else(|e| e.into_inner()).clone()
+            && expires.is_none_or(|expires| now + 60 < expires)
+        {
+            return Ok(credentials);
+        }
+        let (credentials, expires) = self.assume_role().await?;
+        *self.cached.lock().unwrap_or_else(|e| e.into_inner()) = Some((credentials.clone(), expires));
+        Ok(credentials)
+    }
+
+    async fn assume_role(&self) -> Result<(Credentials, Option<u64>), Error> {
+        let host = format!("sts.{}.amazonaws.com", self.region);
+        let mut form = vec![("Action".to_string(), "AssumeRole".to_string()), ("Version".to_string(), "2011-06-15".to_string())];
+        form.extend(self.parameters.iter().cloned());
+        let payload = form.iter().map(|(k, v)| format!("{}={}", uri_encode(k), uri_encode(v))).collect::<Vec<_>>().join("&");
+        let content_type = "application/x-www-form-urlencoded; charset=utf-8";
+
+        let mut headers = vec![("Content-Type".to_string(), content_type.to_string())];
+        // The source is never itself an assumed role.
+        let source = match &self.source {
+            AuthConfig::Static(credentials) => Some(credentials.clone()),
+            AuthConfig::DefaultChain => environment_credentials(),
+            _ => None,
+        };
+        if let Some(credentials) = source {
+            headers.extend(sign(
+                &SignatureRequest { method: "POST", host: &host, path: "/", query: "", region: &self.region, service: "sts" },
+                payload.as_bytes(),
+                &headers,
+                &credentials,
+                SystemTime::now(),
+            ));
+        }
+        let headers: Vec<(&str, String)> = headers.iter().map(|(name, value)| (name.as_str(), value.clone())).collect();
+        let response = create_client(&format!("https://{host}"), &headers, None, Some(30))
+            .post("/")
+            .body(payload.into_bytes(), content_type)
+            .ensure_successful()
+            .send()
+            .await
+            .map_err(|error| {
+                let detail = error.response().map(|r| xml_value(&r.text(), "Message").unwrap_or_default()).unwrap_or_else(|| error.to_string());
+                Error::Ai(format!("AWS STS could not assume role [{}]: {detail}", self.parameters[0].1))
+            })?;
+
+        let body = response.text().into_owned();
+        let value = |tag: &str| xml_value(&body, tag).ok_or_else(|| Error::Ai(format!("AWS STS returned no [{tag}] for the assumed role.")));
+        let credentials = Credentials { access_key_id: value("AccessKeyId")?, secret_access_key: value("SecretAccessKey")?, session_token: Some(value("SessionToken")?) };
+        Ok((credentials, xml_value(&body, "Expiration").as_deref().and_then(parse_timestamp)))
+    }
+}
+
+/// The text of the first `<tag>` element.
+fn xml_value(xml: &str, tag: &str) -> Option<String> {
+    let start = xml.find(&format!("<{tag}>"))? + tag.len() + 2;
+    let end = start + xml[start..].find(&format!("</{tag}>"))?;
+    Some(
+        xml[start..end]
+            .trim()
+            .replace("&lt;", "<")
+            .replace("&gt;", ">")
+            .replace("&quot;", "\"")
+            .replace("&apos;", "'")
+            .replace("&amp;", "&"),
+    )
+}
+
+/// Seconds since the epoch of an ISO 8601 UTC timestamp such as `2026-12-03T12:00:00Z`.
+fn parse_timestamp(timestamp: &str) -> Option<u64> {
+    let digits = |range: std::ops::Range<usize>| timestamp.get(range)?.parse::<i64>().ok();
+    let (year, month, day) = (digits(0..4)?, digits(5..7)?, digits(8..10)?);
+    let (hour, minute, second) = (digits(11..13)?, digits(14..16)?, digits(17..19)?);
+    // Howard Hinnant's days_from_civil.
+    let y = if month <= 2 { year - 1 } else { year };
+    let era = y.div_euclid(400);
+    let yoe = y - era * 400;
+    let doy = (153 * (if month > 2 { month - 3 } else { month + 9 }) + 2) / 5 + day - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    let days = era * 146_097 + doe - 719_468;
+    u64::try_from(days * 86_400 + hour * 3600 + minute * 60 + second).ok()
+}
+
+/// Percent-encode a value (RFC 3986 unreserved characters are kept), as AWS canonical
+/// requests and form bodies expect.
+pub(crate) fn uri_encode(value: &str) -> String {
+    value
+        .bytes()
+        .map(|b| match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' => (b as char).to_string(),
+            _ => format!("%{b:02X}"),
+        })
+        .collect()
+}
+
+/// Where a signed request goes.
+pub(crate) struct SignatureRequest<'a> {
+    pub method: &'a str,
+    pub host: &'a str,
+    /// The canonical (already URI-encoded) path.
+    pub path: &'a str,
+    pub query: &'a str,
+    pub region: &'a str,
+    pub service: &'a str,
+}
+
+/// The headers that sign a request with Signature Version 4: `X-Amz-Date`,
+/// `X-Amz-Content-Sha256`, `X-Amz-Security-Token` and `Authorization`. Every header in
+/// `headers` is signed too, so configured headers are covered by the signature.
+pub(crate) fn sign(
+    request: &SignatureRequest<'_>,
+    payload: &[u8],
+    headers: &[(String, String)],
+    credentials: &Credentials,
+    time: SystemTime,
+) -> Vec<(String, String)> {
+    let amz_date = amz_date(time);
+    let payload_hash = sha256_hex(payload);
+
+    let mut signed: Vec<(String, String)> = headers.iter().map(|(name, value)| (name.to_ascii_lowercase(), value.trim().to_string())).collect();
+    signed.push(("host".into(), request.host.into()));
+    signed.push(("x-amz-content-sha256".into(), payload_hash.clone()));
+    signed.push(("x-amz-date".into(), amz_date.clone()));
+    if let Some(token) = &credentials.session_token {
+        signed.push(("x-amz-security-token".into(), token.clone()));
+    }
+    signed.sort_by(|a, b| a.0.cmp(&b.0));
+    signed.dedup_by(|a, b| a.0 == b.0);
+    let pairs: Vec<(&str, &str)> = signed.iter().map(|(name, value)| (name.as_str(), value.as_str())).collect();
+
+    let authorization = authorization(
+        &Signable {
+            method: request.method,
+            path: request.path,
+            query: request.query,
+            headers: &pairs,
+            payload_hash: &payload_hash,
+            region: request.region,
+            service: request.service,
+            amz_date: &amz_date,
+        },
+        credentials,
+    );
+
+    let mut out = vec![("X-Amz-Date".to_string(), amz_date), ("X-Amz-Content-Sha256".to_string(), payload_hash)];
+    if let Some(token) = &credentials.session_token {
+        out.push(("X-Amz-Security-Token".into(), token.clone()));
+    }
+    out.push(("Authorization".into(), authorization));
+    out
+}
+
 
 pub(crate) fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()

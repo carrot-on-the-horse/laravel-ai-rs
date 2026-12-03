@@ -43,6 +43,13 @@ pub struct GeneratedImage {
     pub mime: Option<String>,
 }
 
+impl std::fmt::Display for GeneratedImage {
+    /// PHP's `__toString()`: the decoded image content.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&String::from_utf8_lossy(&self.content()))
+    }
+}
+
 impl GeneratedImage {
     pub fn new(image: impl Into<String>, mime: Option<&str>) -> Self {
         Self { image: image.into(), mime: mime.map(str::to_string) }

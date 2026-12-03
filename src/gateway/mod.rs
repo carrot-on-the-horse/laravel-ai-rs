@@ -25,6 +25,7 @@ pub mod xai;
 pub mod azure;
 pub mod bedrock;
 pub mod laravel_cloud;
+pub mod concerns;
 
 pub use structured::decode_structured_output;
 

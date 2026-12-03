@@ -4,10 +4,13 @@
 //! PHP talks to Bedrock with the AWS SDK; here the same REST endpoints are called with the HTTP
 //! client, authenticated with a Bedrock API key (bearer token) or Signature Version 4.
 
-mod attachments;
-pub(crate) mod auth;
+pub mod attachments;
+pub mod auth;
 mod eventstream;
-mod request;
+pub mod exception;
+pub mod image;
+pub mod request;
+pub mod settings;
 mod stream;
 
 use std::sync::Arc;
@@ -26,7 +29,8 @@ use crate::responses::data::{FinishReason, Meta, TextUsage, ToolCall, Usage};
 use crate::streaming::StepItem;
 use crate::Error;
 
-use auth::{Auth, Signable};
+use auth::{AuthConfig, SignatureRequest};
+use settings::BedrockSettings;
 
 /// The name of the synthetic tool that carries structured output.
 pub(crate) const STRUCTURED_OUTPUT_TOOL: &str = "structured_output";
@@ -34,10 +38,6 @@ pub(crate) const STRUCTURED_OUTPUT_TOOL: &str = "structured_output";
 /// Models that reject a forced tool choice; a substring match on the model ID, so application
 /// inference profile ARNs are not detected.
 const MODELS_REJECTING_FORCED_TOOL_CHOICE: &[&str] = &["claude-sonnet-5-5", "claude-opus-5-5", "claude-fable-5-1", "claude-mythos-5-1"];
-
-/// Patterns that indicate an insufficient credits or quota error.
-const INSUFFICIENT_CREDIT_PATTERNS: &[&str] =
-    &["credit balance", "insufficient", "quota exceeded", "exceeded your current quota", "billing", "service quota"];
 
 /// Talks to the Bedrock runtime API.
 #[derive(Debug, Clone, Default)]
@@ -51,85 +51,58 @@ impl BedrockGateway {
 
 /// PHP's `bedrockRegion()`.
 fn region(provider: &Provider) -> String {
-    provider.config().get("region").and_then(Value::as_str).filter(|r| !r.is_empty()).unwrap_or("us-east-1").to_string()
+    BedrockSettings::from_provider(provider).region
 }
 
 fn host(provider: &Provider) -> String {
     format!("bedrock-runtime.{}.amazonaws.com", region(provider))
 }
 
-/// Percent-encode a path segment (RFC 3986 unreserved characters are kept).
-fn encode_segment(segment: &str) -> String {
-    segment
-        .bytes()
-        .map(|b| match b {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' => (b as char).to_string(),
-            _ => format!("%{b:02X}"),
-        })
-        .collect()
-}
-
-/// A signed (or bearer-authenticated) POST of a JSON body to `/model/{model}/{action}`.
-fn model_request(provider: &Provider, model: &str, action: &str, body: &Value, timeout: Option<u64>, accept: &str) -> Result<PendingRequest, Error> {
-    let auth = auth::resolve(provider)?;
-    let path = format!("/model/{}/{action}", encode_segment(model));
+/// A signed (or bearer-authenticated) POST of a JSON body to `/model/{model}/{action}`. The
+/// configured headers are added before signing, so they are covered by the signature.
+async fn model_request(provider: &Provider, model: &str, action: &str, body: &Value, timeout: Option<u64>, accept: &str) -> Result<PendingRequest, Error> {
+    let settings = BedrockSettings::from_provider(provider);
+    let auth = auth::resolve(provider);
+    let path = format!("/model/{}/{action}", auth::uri_encode(model));
     let payload = serde_json::to_vec(body).map_err(|e| Error::Runtime(e.to_string()))?;
 
-    let mut headers: Vec<(&str, String)> = vec![("Accept", accept.to_string())];
-    match &auth {
-        Auth::Bearer(token) => headers.push(("Authorization", format!("Bearer {token}"))),
-        Auth::SigV4(credentials) => {
-            let host = host(provider);
-            let amz_date = auth::amz_date(SystemTime::now());
-            let payload_hash = auth::sha256_hex(&payload);
-            // Services other than S3 sign the path encoded a second time.
-            let canonical_path = path.split('/').map(encode_segment).collect::<Vec<_>>().join("/");
-            let mut signed = vec![("host", host.as_str()), ("x-amz-content-sha256", payload_hash.as_str()), ("x-amz-date", amz_date.as_str())];
-            if let Some(token) = &credentials.session_token {
-                signed.push(("x-amz-security-token", token.as_str()));
-            }
-            let authorization = auth::authorization(
-                &Signable {
-                    method: "POST",
-                    path: &canonical_path,
-                    query: "",
-                    headers: &signed,
-                    payload_hash: &payload_hash,
-                    region: &region(provider),
-                    service: "bedrock",
-                    amz_date: &amz_date,
-                },
-                credentials,
-            );
-            headers.push(("X-Amz-Date", amz_date.clone()));
-            headers.push(("X-Amz-Content-Sha256", payload_hash.clone()));
-            if let Some(token) = &credentials.session_token {
-                headers.push(("X-Amz-Security-Token", token.clone()));
-            }
-            headers.push(("Authorization", authorization));
-        }
-        Auth::Anonymous => {}
+    let configured: Vec<(String, String)> = settings
+        .headers
+        .iter()
+        .map(|(name, value)| (name.clone(), value.as_str().map(str::to_string).unwrap_or_else(|| value.to_string())))
+        .collect();
+    let mut headers: Vec<(String, String)> = vec![("Accept".into(), accept.to_string())];
+    if let AuthConfig::Bearer(token) = &auth {
+        headers.push(("Authorization".into(), format!("Bearer {token}")));
+    } else if let Some(credentials) = auth.credentials().await? {
+        let host = host(provider);
+        // Services other than S3 sign the path encoded a second time.
+        let canonical_path = path.split('/').map(auth::uri_encode).collect::<Vec<_>>().join("/");
+        let mut to_sign = vec![("content-type".to_string(), "application/json".to_string())];
+        to_sign.extend(configured.iter().cloned());
+        headers.extend(auth::sign(
+            &SignatureRequest { method: "POST", host: &host, path: &canonical_path, query: "", region: &settings.region, service: "bedrock" },
+            &payload,
+            &to_sign,
+            &credentials,
+            SystemTime::now(),
+        ));
     }
+    headers.extend(configured);
 
-    let client = create_client(
-        &format!("https://{}", host(provider)),
-        &headers,
-        provider.config().get("headers").and_then(Value::as_object),
-        timeout,
-    );
+    let headers: Vec<(&str, String)> = headers.iter().map(|(name, value)| (name.as_str(), value.clone())).collect();
+    let client = create_client(&format!("https://{}", host(provider)), &headers, None, timeout);
     Ok(client.post(path).body(payload, "application/json"))
 }
 
 /// PHP's `BedrockException::toAiException()` for a failed request.
 fn to_ai_error(provider: &str, error: client::Error) -> Error {
     let Some(response) = error.response() else {
-        let message = error.to_string();
-        if INSUFFICIENT_CREDIT_PATTERNS.iter().any(|p| message.to_lowercase().contains(p)) {
-            return Error::InsufficientCredits(provider.to_string());
-        }
         return match error {
-            client::Error::Connection(_) => Error::ProviderConnection { provider: provider.to_string(), source: error },
-            other => Error::Ai(other.to_string()),
+            client::Error::Connection(_) if !exception::is_insufficient_credits(&error.to_string()) => {
+                Error::ProviderConnection { provider: provider.to_string(), source: error }
+            }
+            other => exception::from_message(provider, &other.to_string()),
         };
     };
 
@@ -140,19 +113,7 @@ fn to_ai_error(provider: &str, error: client::Error) -> Error {
         .or_else(|| body.get("__type").and_then(Value::as_str).map(|t| t.rsplit('#').next().unwrap_or_default().to_string()))
         .unwrap_or_default();
     let message = body.get("message").or_else(|| body.get("Message")).and_then(Value::as_str).unwrap_or_default();
-    aws_error(provider, &code, message)
-}
-
-/// Map an AWS error code (`ThrottlingException`, ...) to the failover-aware error.
-fn aws_error(provider: &str, code: &str, message: &str) -> Error {
-    match code {
-        "ThrottlingException" => Error::RateLimited(provider.to_string()),
-        "ServiceUnavailableException" | "ModelNotReadyException" | "ModelTimeoutException" | "ModelStreamErrorException" | "InternalServerException" => {
-            Error::ProviderOverloaded(provider.to_string())
-        }
-        "ServiceQuotaExceededException" => Error::InsufficientCredits(provider.to_string()),
-        _ => Error::Ai(format!("AWS Bedrock error for provider [{provider}]: {message}")),
-    }
+    exception::from_aws(provider, &code, message)
 }
 
 async fn send(provider: &Provider, request: PendingRequest) -> Result<Response, Error> {
@@ -165,7 +126,7 @@ async fn send_streamed(provider: &Provider, request: PendingRequest) -> Result<S
 
 /// `InvokeModel` with a JSON body.
 async fn invoke(provider: &Provider, model: &str, body: &Value, timeout: Option<u64>) -> Result<Response, Error> {
-    send(provider, model_request(provider, model, "invoke", body, timeout, "application/json")?).await
+    send(provider, model_request(provider, model, "invoke", body, timeout, "application/json").await?).await
 }
 
 /// PHP's `rejectsForcedToolChoice()`.
@@ -253,7 +214,7 @@ fn parse_text_response(result: &Value, provider: &Provider, model: &str, structu
 impl TextGateway for BedrockGateway {
     async fn generate_text_step(&self, request: StepRequest) -> Result<StepResponse, Error> {
         let body = request::build_step_body(&request).await?;
-        let http = model_request(&request.provider, &request.model, "converse", &body, request.timeout, "application/json")?;
+        let http = model_request(&request.provider, &request.model, "converse", &body, request.timeout, "application/json").await?;
         let response = send(&request.provider, http).await?;
         let data: Value = response.json().unwrap_or_default();
 
@@ -363,53 +324,15 @@ impl crate::image::ImageGateway for BedrockGateway {
         provider_options: &Map<String, Value>,
     ) -> Result<crate::image::ImageResponse, Error> {
         let options = provider.default_image_options(size, quality);
-        let quality = options.get("quality").cloned().unwrap_or_else(|| "standard".into());
-        let (width, height) = match size {
-            Some("2:3") => (768, 1152),
-            Some("3:2") => (1152, 768),
-            _ => (1024, 1024),
-        };
-
-        let prepared = if model.starts_with("stability.") {
-            let mut body = json!({"prompt": prompt, "output_format": "png"});
-            if let Some(size) = size.filter(|s| matches!(*s, "1:1" | "2:3" | "3:2")) {
-                body["aspect_ratio"] = size.into();
-            }
-            body
-        } else if model.starts_with("amazon.titan-image") {
-            json!({
-                "taskType": "TEXT_IMAGE",
-                "textToImageParams": {"text": prompt},
-                "imageGenerationConfig": {"numberOfImages": 1, "quality": quality, "height": height, "width": width, "cfgScale": 7.0},
-            })
-        } else if model.starts_with("amazon.nova-canvas") {
-            json!({
-                "taskType": "TEXT_IMAGE",
-                "textToImageParams": {"text": prompt},
-                "imageGenerationConfig": {"numberOfImages": 1, "quality": quality, "width": width, "height": height},
-            })
-        } else {
-            json!({"prompt": prompt})
-        };
+        let quality = options.get("quality").and_then(Value::as_str).unwrap_or("standard");
 
         let mut body = provider_options.clone();
-        let Value::Object(prepared) = prepared else { unreachable!() };
+        let Value::Object(prepared) = image::prepare_image_request_body(model, prompt, size, quality) else { unreachable!() };
         replace_recursive(&mut body, prepared);
 
         let response = invoke(provider, model, &Value::Object(body), timeout).await?;
         let result: Value = response.json().unwrap_or_default();
-
-        let images = if ["stability.", "amazon.titan-image", "amazon.nova-canvas"].iter().any(|prefix| model.starts_with(prefix)) {
-            result
-                .get("images")
-                .and_then(Value::as_array)
-                .into_iter()
-                .flatten()
-                .map(|image| crate::image::GeneratedImage::new(image.as_str().unwrap_or_default(), Some("image/png")))
-                .collect()
-        } else {
-            Vec::new()
-        };
+        let images = image::parse_image_response(model, &result);
 
         Ok(crate::image::ImageResponse::new(images, crate::image::ImageUsage::default(), Meta::new(provider.name(), model)))
     }

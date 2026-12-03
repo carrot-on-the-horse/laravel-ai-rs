@@ -17,7 +17,7 @@ pub(super) fn stream_step(invocation_id: String, request: StepRequest) -> BoxStr
     try_stream! {
         let body = super::request::build_step_body(&request).await?;
         let provider = request.provider.clone();
-        let http = model_request(&provider, &request.model, "converse-stream", &body, request.timeout, "application/vnd.amazon.eventstream")?;
+        let http = model_request(&provider, &request.model, "converse-stream", &body, request.timeout, "application/vnd.amazon.eventstream").await?;
         let response = send_streamed(&provider, http).await?;
 
         let structured = request.schema.as_ref().is_some_and(|s| !s.is_empty());

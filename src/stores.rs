@@ -24,7 +24,7 @@ use crate::providers::Provider;
 use crate::Error;
 
 /// PHP's `StoreFileCounts`.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize)]
 pub struct StoreFileCounts {
     pub completed: u64,
     pub pending: u64,
