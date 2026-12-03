@@ -10,6 +10,7 @@ pub mod voyageai;
 pub mod gemini;
 pub mod jina;
 pub mod mistral;
+pub mod ollama;
 pub mod openai;
 pub mod options;
 mod structured;

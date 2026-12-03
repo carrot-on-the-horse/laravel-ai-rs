@@ -13,6 +13,7 @@ pub(crate) fn text_gateway(driver: &str, _settings: &Map<String, Value>) -> Opti
         "anthropic" => Some(Arc::new(crate::gateway::anthropic::AnthropicGateway::new())),
         "gemini" => Some(Arc::new(crate::gateway::gemini::GeminiGateway::new())),
         "mistral" => Some(Arc::new(crate::gateway::mistral::MistralGateway::new())),
+        "ollama" => Some(Arc::new(crate::gateway::ollama::OllamaGateway::new())),
         _ => None,
     }
 }
@@ -25,6 +26,7 @@ pub(crate) fn embedding_gateway(driver: &str) -> Option<Arc<dyn EmbeddingGateway
         "voyageai" => Some(Arc::new(crate::gateway::voyageai::VoyageAiGateway)),
         "jina" => Some(Arc::new(crate::gateway::jina::JinaGateway)),
         "mistral" => Some(Arc::new(crate::gateway::mistral::MistralGateway::new())),
+        "ollama" => Some(Arc::new(crate::gateway::ollama::OllamaGateway::new())),
         _ => None,
     }
 }

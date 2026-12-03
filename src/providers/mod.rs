@@ -70,6 +70,7 @@ impl Provider {
             "voyageai" => "voyage-4",
             "jina" => "jina-embeddings-v4",
             "mistral" => "mistral-embed-2312",
+            "ollama" => "nomic-embed-text",
             _ => "",
         }
         .to_string()
@@ -84,6 +85,7 @@ impl Provider {
             "voyageai" => 1024,
             "jina" => 2048,
             "mistral" => 1024,
+            "ollama" => 0,
             _ => 1536,
         }
     }
@@ -282,6 +284,9 @@ fn default_text_model(driver: &str, kind: &str) -> &'static str {
         ("gemini", _) => "gemini-4-hydrogen",
         ("mistral", "cheapest") => "mistral-small-2603",
         ("mistral", _) => "mistral-large-4-0",
+        ("ollama", "cheapest") => "qwen3.5:0.8b",
+        ("ollama", "smartest") => "gemma4:cloud",
+        ("ollama", _) => "qwen3.5:4b",
         _ => "",
     }
 }
