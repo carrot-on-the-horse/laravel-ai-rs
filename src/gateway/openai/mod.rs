@@ -5,6 +5,9 @@ mod request;
 mod response;
 mod stream;
 
+/// PHP's OpenAI `MapsTools::mapTools()`.
+pub use request::map_tools;
+
 use std::sync::Arc;
 
 use laravel::http::client::PendingRequest;

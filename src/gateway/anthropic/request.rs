@@ -325,7 +325,7 @@ fn ensure_tool_input_is_object(blocks: &[Value]) -> Vec<Value> {
 }
 
 /// PHP's `MapsTools::mapTools()`.
-pub(super) fn map_tools(tools: &[Arc<dyn Tool>], provider: &Provider) -> Result<Vec<Value>, Error> {
+pub fn map_tools(tools: &[Arc<dyn Tool>], provider: &Provider) -> Result<Vec<Value>, Error> {
     let mut mapped = Vec::new();
     for tool in tools {
         match tool.provider_tool() {
