@@ -6,9 +6,6 @@
 //! `LogicException` from `withMessages()` is an `Error::Logic` result.
 //!
 //! PHP's `broadcastOnQueue(.., [])` passes no channels; the Rust tests pass an empty list.
-//!
-//! Skipped: "ad-hoc message history may be given as UI message arrays": the Vercel UI message
-//! conversion (`Vercel::fromUiMessages`) is not ported yet.
 
 mod common;
 
@@ -120,6 +117,22 @@ async fn ad_hoc_message_history_may_be_given_as_raw_arrays(_app: Application) {
 
     fake.assert_prompted(|prompt: &AgentPrompt| {
         prompt.messages.as_ref().is_some_and(|messages| messages.len() == 1 && messages[0] == Message::user("Hello"))
+    });
+}
+
+#[laravel::test(app = app)]
+async fn ad_hoc_message_history_may_be_given_as_ui_message_arrays(_app: Application) {
+    let fake = AssistantAgent::fake(["Sure."]);
+
+    AssistantAgent
+        .with_messages([json!({"role": "user", "parts": [{"type": "text", "text": "Hello"}]})])
+        .unwrap()
+        .prompt("Continue")
+        .await
+        .unwrap();
+
+    fake.assert_prompted(|prompt: &AgentPrompt| {
+        prompt.messages.as_ref().is_some_and(|messages| messages.len() == 1 && messages[0].content() == Some("Hello"))
     });
 }
 
