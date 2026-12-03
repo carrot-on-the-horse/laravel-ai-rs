@@ -90,13 +90,22 @@ pub trait FailoverErrors {
     }
 }
 
-/// Retry once after a short `Retry-After`, and fail on error statuses.
+/// Retry once after a short `Retry-After`, and fail on error statuses. The wait is recorded
+/// when sleeping is faked.
 fn prepare<G: FailoverErrors + Clone + Send + Sync + 'static>(gateway: &G, request: PendingRequest) -> PendingRequest {
     let hooks = gateway.clone();
     request
         .ensure_successful()
         .retry(2, Duration::ZERO)
-        .retry_when(move |error, _| error.response().is_some_and(|r| hooks.retry_after_seconds(r).is_some()))
+        .retry_when(move |error, _| match error.response().and_then(|r| hooks.retry_after_seconds(r)) {
+            Some(seconds) => {
+                // The client waits for the delay itself, but skips it for a faked response; a
+                // faked sleep records it, as PHP's `Sleep::fake()` does...
+                crate::manager::AiManager::current().record_sleep(Duration::from_secs(seconds));
+                true
+            }
+            None => false,
+        })
 }
 
 /// Send the request, retrying once after a short `Retry-After`, and turn failures into the

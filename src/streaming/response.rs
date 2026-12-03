@@ -329,6 +329,10 @@ impl StreamableAgentResponse {
         self.usage = Some(events::combine_usage(&self.events));
         if let Some(StreamEvent::StreamStart(start)) = self.events.iter().rev().find(|e| matches!(e, StreamEvent::StreamStart(_))) {
             self.meta.model = Some(start.model.clone());
+            // A stream that failed over was answered by a later provider...
+            if !start.provider.is_empty() {
+                self.meta.provider = Some(start.provider.clone());
+            }
         }
         let mut streamed = StreamedAgentResponse::new(self.invocation_id.clone(), self.events.clone(), self.meta.clone());
         streamed.response.conversation_id = self.conversation_id.clone();
