@@ -6,6 +6,7 @@ mod common;
 mod agent_fake;
 mod base_url;
 mod error_handling;
+mod file_gateway;
 mod prompt_cache;
 mod provider_options;
 mod provider_tool_calls;

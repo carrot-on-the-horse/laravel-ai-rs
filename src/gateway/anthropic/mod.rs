@@ -1,12 +1,14 @@
 //! The Anthropic Messages API gateway (PHP's `Laravel\Ai\Gateway\Anthropic\AnthropicGateway`).
 
 mod attachments;
+mod files;
 mod request;
 mod response;
 pub mod schema_sanitizer;
 mod stream;
 
 /// PHP's Anthropic `MapsTools::mapTools()`.
+pub use files::AnthropicFileGateway;
 pub use request::map_tools;
 
 use std::sync::Arc;
