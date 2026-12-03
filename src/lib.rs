@@ -4,6 +4,7 @@
 compile_error!("laravel-ai-rs needs a database driver: enable `database-postgres`, `database-mysql` or `database-sqlite`.");
 
 pub mod agent;
+pub mod agent_user_interaction;
 pub mod anonymous_agent;
 pub mod approvals;
 pub mod classification;
@@ -40,6 +41,8 @@ pub mod testing;
 pub mod tool;
 pub mod transcription;
 pub mod tool_choice;
+pub mod transcript;
+pub mod vercel;
 
 pub use agent::{Agent, AgentExt};
 pub use anonymous_agent::{AnonymousAgent, agent};

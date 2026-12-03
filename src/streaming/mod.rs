@@ -3,11 +3,13 @@
 
 pub mod broadcast;
 pub mod events;
+pub mod protocols;
 pub(crate) mod response;
 pub(crate) mod sse;
 
 pub use broadcast::{IntoChannels, WithoutBroadcasting};
 pub use events::StreamEvent;
+pub use protocols::{AgentUserInteractionProtocol, StreamProtocol, VercelDataProtocol};
 pub use response::{StreamableAgentResponse, StreamedAgentResponse};
 
 use crate::gateway::StepResponse;

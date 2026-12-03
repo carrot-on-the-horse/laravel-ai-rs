@@ -35,5 +35,6 @@ pub mod agents;
 pub mod anthropic;
 pub mod gemini;
 pub mod openai;
+pub mod protocol;
 pub mod streaming;
 pub mod tools;

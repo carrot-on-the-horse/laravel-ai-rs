@@ -46,7 +46,7 @@ pub trait Promptable: Agent + Sized {
         if self.conversational() {
             return Err(Error::Logic("Ad-hoc message history may not be combined with a conversational agent.".into()));
         }
-        let messages = messages.into_iter().map(IntoHistoryMessage::into_history_message).collect::<Result<_, _>>()?;
+        let messages = messages.into_iter().map(IntoHistoryMessage::into_history_messages).collect::<Result<Vec<_>, _>>()?.into_iter().flatten().collect();
         Ok(WithMessages { agent: self, messages })
     }
 
@@ -134,32 +134,42 @@ impl<T: AgentInput> From<&T> for PromptInput {
     }
 }
 
-/// A message for [`Promptable::with_messages`]: a [`Message`] or a raw `role`/`content` value.
+/// A message for [`Promptable::with_messages`]: a [`Message`], a raw `role`/`content` value, or
+/// a Vercel UI message (a value with `parts`), which may stand for more than one message.
 pub trait IntoHistoryMessage {
-    fn into_history_message(self) -> Result<Message, Error>;
+    fn into_history_messages(self) -> Result<Vec<Message>, Error>;
 }
 
 impl IntoHistoryMessage for Message {
-    fn into_history_message(self) -> Result<Message, Error> {
-        Ok(self)
+    fn into_history_messages(self) -> Result<Vec<Message>, Error> {
+        Ok(vec![self])
     }
 }
 
 impl IntoHistoryMessage for UserMessage {
-    fn into_history_message(self) -> Result<Message, Error> {
-        Ok(Message::User(self))
+    fn into_history_messages(self) -> Result<Vec<Message>, Error> {
+        Ok(vec![Message::User(self)])
     }
 }
 
 impl IntoHistoryMessage for crate::messages::AssistantMessage {
-    fn into_history_message(self) -> Result<Message, Error> {
-        Ok(Message::Assistant(self))
+    fn into_history_messages(self) -> Result<Vec<Message>, Error> {
+        Ok(vec![Message::Assistant(self)])
+    }
+}
+
+impl IntoHistoryMessage for crate::messages::ToolResultMessage {
+    fn into_history_messages(self) -> Result<Vec<Message>, Error> {
+        Ok(vec![Message::ToolResult(self)])
     }
 }
 
 impl IntoHistoryMessage for serde_json::Value {
-    fn into_history_message(self) -> Result<Message, Error> {
-        Message::try_from_value(&self)
+    fn into_history_messages(self) -> Result<Vec<Message>, Error> {
+        if self.get("parts").is_some_and(|parts| !parts.is_null()) {
+            return Ok(crate::vercel::Vercel::from_ui_messages([&self]));
+        }
+        Ok(vec![Message::try_from_value(&self)?])
     }
 }
 

@@ -99,6 +99,7 @@ pub struct StreamableAgentResponse {
     streamed: Option<StreamedAgentResponse>,
     has_yielded: bool,
     stored: StoredTurn,
+    protocol: Option<Box<dyn super::protocols::StreamProtocol>>,
 }
 
 /// Where a remembered stream reports the rows it wrote, from inside the stream.
@@ -153,7 +154,103 @@ impl StreamableAgentResponse {
             streamed: None,
             has_yielded: false,
             stored: StoredTurn::default(),
+            protocol: None,
         }
+    }
+
+    /// Write the response to HTTP clients with this protocol (PHP's `usingProtocol()`).
+    pub fn using_protocol(mut self, protocol: impl super::protocols::StreamProtocol) -> Self {
+        self.protocol = Some(Box::new(protocol));
+        self
+    }
+
+    /// Write the response as a Vercel AI SDK UI message stream. `message_id` is the client's
+    /// assistant message the response continues, not the id `useChat` sends.
+    pub fn using_vercel_data_protocol(self, message_id: Option<String>) -> Self {
+        self.using_protocol(super::protocols::VercelDataProtocol::new(message_id))
+    }
+
+    /// Write the response as an Agent User Interaction (AG-UI) event stream.
+    pub fn using_agent_user_interaction_protocol(self, thread_id: Option<String>, run_id: Option<String>) -> Self {
+        self.using_protocol(super::protocols::AgentUserInteractionProtocol::new(thread_id, run_id))
+    }
+
+    /// The response headers the HTTP response carries.
+    pub fn headers(&self) -> Vec<(&'static str, &'static str)> {
+        match &self.protocol {
+            Some(protocol) => protocol.headers(),
+            None => vec![("cache-control", "no-cache, no-transform")],
+        }
+    }
+
+    /// The server-sent event frames the HTTP response sends: the protocol's parts, or each
+    /// event as JSON followed by `[DONE]`. A stream already read replays its events.
+    ///
+    /// An error mid-stream is reported, unless it is a provider's stream error the stream already
+    /// carried, and the protocol ends the stream with a masked error part.
+    pub fn frames(&mut self) -> BoxStream<'_, String> {
+        let replay = (self.inner.is_none() && self.streamed.is_some()).then(|| self.events.clone());
+        laravel::stream::stream! {
+            let mut protocol = self.protocol.take();
+            if let Some(protocol) = protocol.as_mut() {
+                protocol.begin(self);
+            }
+            let mut replayed = replay.map(Vec::into_iter);
+            let mut failure = None;
+            loop {
+                let next = match replayed.as_mut() {
+                    Some(events) => events.next().map(Ok),
+                    None => self.next().await,
+                };
+                let event = match next {
+                    Some(Ok(event)) => event,
+                    Some(Err(error)) => {
+                        failure = Some(error);
+                        break;
+                    }
+                    None => break,
+                };
+                match protocol.as_mut() {
+                    Some(protocol) => {
+                        for part in protocol.parts(&event, self) {
+                            yield super::protocols::encode(&part);
+                        }
+                    }
+                    None => yield format!("data: {event}\n\n"),
+                }
+            }
+            if let Some(protocol) = protocol.as_mut() {
+                match &failure {
+                    Some(error) => {
+                        if !protocol.errored() {
+                            for part in protocol.masked_error_parts(error, self) {
+                                yield super::protocols::encode(&part);
+                            }
+                        }
+                    }
+                    None => {
+                        for part in protocol.finish(self) {
+                            yield super::protocols::encode(&part);
+                        }
+                    }
+                }
+            }
+            if let Some(error) = failure
+                && !matches!(error, Error::Stream(_))
+            {
+                laravel::report(error);
+            }
+            match protocol.as_ref() {
+                Some(protocol) => {
+                    if let Some(terminator) = protocol.terminator() {
+                        yield terminator.to_string();
+                    }
+                }
+                None => yield "data: [DONE]\n\n".to_string(),
+            }
+            self.protocol = protocol;
+        }
+        .boxed()
     }
 
     /// Read the rows a remembered stream stored from `stored` once the stream completes.
@@ -248,6 +345,24 @@ impl StreamableAgentResponse {
         }
         self.sync_conversation(&streamed);
         self.streamed = Some(streamed);
+    }
+}
+
+impl laravel::http::IntoResponse for StreamableAgentResponse {
+    fn into_response(self) -> laravel::http::Response {
+        let headers = self.headers();
+        let body = laravel::stream::stream! {
+            let mut response = self;
+            let mut frames = response.frames();
+            while let Some(frame) = frames.next().await {
+                yield frame;
+            }
+        };
+        let mut response = laravel::http::Streamed::new(body).content_type("text/event-stream").into_response();
+        for (name, value) in headers {
+            response.headers_mut().insert(name, laravel::http::HeaderValue::from_static(value));
+        }
+        response
     }
 }
 
