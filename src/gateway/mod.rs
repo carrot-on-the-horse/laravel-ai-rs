@@ -5,6 +5,7 @@ pub mod fake;
 pub(crate) mod http;
 pub mod anthropic;
 pub mod cohere;
+pub mod elevenlabs;
 pub mod voyageai;
 pub mod gemini;
 pub mod jina;

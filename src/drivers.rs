@@ -39,6 +39,7 @@ pub(crate) fn audio_gateway(driver: &str) -> Option<Arc<dyn crate::audio::AudioG
     match driver {
         "openai" => Some(Arc::new(crate::gateway::openai::OpenAiGateway::new())),
         "gemini" => Some(Arc::new(crate::gateway::gemini::GeminiGateway::new())),
+        "eleven" => Some(Arc::new(crate::gateway::elevenlabs::ElevenLabsGateway)),
         _ => None,
     }
 }
@@ -47,6 +48,7 @@ pub(crate) fn transcription_gateway(driver: &str) -> Option<Arc<dyn crate::trans
     match driver {
         "openai" => Some(Arc::new(crate::gateway::openai::OpenAiGateway::new())),
         "gemini" => Some(Arc::new(crate::gateway::gemini::GeminiGateway::new())),
+        "eleven" => Some(Arc::new(crate::gateway::elevenlabs::ElevenLabsGateway)),
         _ => None,
     }
 }
