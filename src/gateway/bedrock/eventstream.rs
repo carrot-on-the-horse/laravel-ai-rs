@@ -119,9 +119,9 @@ fn to_event(message: Message, provider: &str) -> Result<Value, Error> {
                 first.make_ascii_uppercase();
             }
             let message = payload.get("message").or_else(|| payload.get("Message")).and_then(Value::as_str).unwrap_or(&kind);
-            Err(super::aws_error(provider, &code, message))
+            Err(super::exception::from_aws(provider, &code, message))
         }
-        "error" => Err(super::aws_error(provider, &header(":error-code"), &header(":error-message"))),
+        "error" => Err(super::exception::from_aws(provider, &header(":error-code"), &header(":error-message"))),
         _ => {
             let mut event = Map::new();
             event.insert(header(":event-type"), payload);

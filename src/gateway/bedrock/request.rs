@@ -17,7 +17,7 @@ use crate::Error;
 
 /// PHP's `buildStepBody()`: the Converse parameters for the current step, without the model
 /// (which is part of the URL).
-pub(super) async fn build_step_body(request: &StepRequest) -> Result<Value, Error> {
+pub async fn build_step_body(request: &StepRequest) -> Result<Value, Error> {
     let messages = format_messages(&request.messages).await?;
     let schema = request.schema.as_ref().filter(|s| !s.is_empty());
     let json_schema = schema.filter(|_| rejects_forced_tool_choice(&request.model));
@@ -36,8 +36,10 @@ pub(super) async fn build_step_body(request: &StepRequest) -> Result<Value, Erro
     )
 }
 
+/// PHP's `buildConverseParameters()`, without the model (which is part of the URL); a JSON
+/// schema is given for models that reject a forced tool choice.
 #[allow(clippy::too_many_arguments)]
-fn build_converse_parameters(
+pub fn build_converse_parameters(
     instructions: Option<&str>,
     messages: Vec<Value>,
     schema_tools: Option<Vec<Value>>,
@@ -60,16 +62,7 @@ fn build_converse_parameters(
         parameters.insert("toolConfig".into(), tool_config);
     }
 
-    let mut inference = Map::new();
-    if let Some(max_tokens) = options.and_then(|o| o.max_tokens) {
-        inference.insert("maxTokens".into(), max_tokens.into());
-    }
-    if let Some(temperature) = options.and_then(|o| o.temperature) {
-        inference.insert("temperature".into(), temperature.into());
-    }
-    if let Some(top_p) = options.and_then(|o| o.top_p) {
-        inference.insert("topP".into(), top_p.into());
-    }
+    let inference = build_inference_config(options);
     if !inference.is_empty() {
         parameters.insert("inferenceConfig".into(), Value::Object(inference));
     }
@@ -100,6 +93,21 @@ fn build_converse_parameters(
     }
 
     Ok(Value::Object(parameters))
+}
+
+/// PHP's `buildInferenceConfig()`: the token limit and sampling settings that are set.
+pub fn build_inference_config(options: Option<&TextGenerationOptions>) -> Map<String, Value> {
+    let mut inference = Map::new();
+    if let Some(max_tokens) = options.and_then(|o| o.max_tokens) {
+        inference.insert("maxTokens".into(), max_tokens.into());
+    }
+    if let Some(temperature) = options.and_then(|o| o.temperature) {
+        inference.insert("temperature".into(), temperature.into());
+    }
+    if let Some(top_p) = options.and_then(|o| o.top_p) {
+        inference.insert("topP".into(), top_p.into());
+    }
+    inference
 }
 
 /// Append to the list at `key`, creating it (PHP's `$parameters[$key][] = ...`).
@@ -134,7 +142,7 @@ fn json_instruction(schema: &SchemaProperties) -> String {
 }
 
 /// PHP's `buildSchemaTools()`: the synthetic structured-output tool, then the real tools.
-fn build_schema_tools(schema: &SchemaProperties, tools: &[Arc<dyn Tool>]) -> Vec<Value> {
+pub fn build_schema_tools(schema: &SchemaProperties, tools: &[Arc<dyn Tool>]) -> Vec<Value> {
     let mut schema_tools = vec![json!({
         "toolSpec": {
             "name": STRUCTURED_OUTPUT_TOOL,
@@ -148,7 +156,7 @@ fn build_schema_tools(schema: &SchemaProperties, tools: &[Arc<dyn Tool>]) -> Vec
 
 /// PHP's `buildToolConfig()`: a schema forces the synthetic tool only on the final step, so
 /// real tools may run first.
-fn build_tool_config(schema_tools: Option<Vec<Value>>, formatted_tools: Option<Vec<Value>>, tools_empty: bool, is_final_step: bool) -> Option<Value> {
+pub fn build_tool_config(schema_tools: Option<Vec<Value>>, formatted_tools: Option<Vec<Value>>, tools_empty: bool, is_final_step: bool) -> Option<Value> {
     if let Some(tools) = schema_tools {
         let choice = if is_final_step || tools_empty { json!({"tool": {"name": STRUCTURED_OUTPUT_TOOL}}) } else { json!({"auto": {}}) };
         return Some(json!({"tools": tools, "toolChoice": choice}));
@@ -157,7 +165,7 @@ fn build_tool_config(schema_tools: Option<Vec<Value>>, formatted_tools: Option<V
 }
 
 /// PHP's `formatTools()`: function tools only.
-fn format_tools(tools: &[Arc<dyn Tool>]) -> Vec<Value> {
+pub fn format_tools(tools: &[Arc<dyn Tool>]) -> Vec<Value> {
     tools
         .iter()
         .filter(|tool| tool.provider_tool().is_none())
@@ -174,7 +182,7 @@ fn format_tools(tools: &[Arc<dyn Tool>]) -> Vec<Value> {
 }
 
 /// PHP's `formatMessages()`.
-async fn format_messages(messages: &[Message]) -> Result<Vec<Value>, Error> {
+pub async fn format_messages(messages: &[Message]) -> Result<Vec<Value>, Error> {
     let mut formatted = Vec::with_capacity(messages.len());
     for message in messages {
         formatted.push(match message {
@@ -187,7 +195,7 @@ async fn format_messages(messages: &[Message]) -> Result<Vec<Value>, Error> {
 }
 
 /// PHP's `formatAssistantMessage()`: the replayed content blocks when there are some.
-fn format_assistant_message(message: &AssistantMessage) -> Value {
+pub fn format_assistant_message(message: &AssistantMessage) -> Value {
     if !message.replay_blocks.is_empty() {
         return json!({"role": "assistant", "content": ensure_tool_input_is_object(&message.replay_blocks)});
     }
@@ -218,7 +226,7 @@ fn ensure_tool_input_is_object(content: &[Value]) -> Vec<Value> {
         .collect()
 }
 
-fn format_tool_result_message(message: &ToolResultMessage) -> Value {
+pub fn format_tool_result_message(message: &ToolResultMessage) -> Value {
     let content: Vec<Value> = message
         .tool_results
         .iter()
@@ -227,7 +235,7 @@ fn format_tool_result_message(message: &ToolResultMessage) -> Value {
     json!({"role": "user", "content": content})
 }
 
-async fn format_user_message(message: &UserMessage) -> Result<Value, Error> {
+pub async fn format_user_message(message: &UserMessage) -> Result<Value, Error> {
     let mut content = vec![json!({"text": message.content})];
     for attachment in &message.attachments {
         content.push(super::attachments::map_attachment(attachment).await?);

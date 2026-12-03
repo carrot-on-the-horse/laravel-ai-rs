@@ -6,7 +6,8 @@ use serde_json::{Map, Value, json};
 use crate::files::{File, FileKind, FileSource};
 use crate::Error;
 
-pub(super) async fn map_attachment(file: &File) -> Result<Value, Error> {
+/// One attachment as a Converse `image` or `document` block.
+pub async fn map_attachment(file: &File) -> Result<Value, Error> {
     match (file.kind, &file.source) {
         (_, FileSource::Remote(_)) => Err(Error::invalid(
             "Remote attachments are not supported by Bedrock; download the file and pass it as a Base64, Local, or Stored attachment.",
@@ -44,7 +45,7 @@ async fn document_block(file: &File) -> Result<Value, Error> {
 }
 
 /// PHP's `getDocumentFormat()`.
-fn document_format(mime: Option<&str>) -> Option<&'static str> {
+pub fn document_format(mime: Option<&str>) -> Option<&'static str> {
     let mime = mime?.split(';').next().unwrap_or_default().trim().to_ascii_lowercase();
     Some(match mime.as_str() {
         "application/pdf" => "pdf",
@@ -62,7 +63,7 @@ fn document_format(mime: Option<&str>) -> Option<&'static str> {
 
 /// PHP's `getDocumentName()`: the file name without its extension, limited to the characters
 /// Bedrock accepts.
-fn document_name(name: Option<&str>) -> String {
+pub fn document_name(name: Option<&str>) -> String {
     let name = name.unwrap_or("document");
     let stem = std::path::Path::new(name).file_stem().and_then(|s| s.to_str()).filter(|s| !s.is_empty()).unwrap_or(name);
 
@@ -82,7 +83,7 @@ fn document_name(name: Option<&str>) -> String {
 }
 
 /// PHP's `getImageFormat()`.
-async fn image_format(file: &File) -> Result<&'static str, Error> {
+pub async fn image_format(file: &File) -> Result<&'static str, Error> {
     let Some(mime) = file.resolve_mime_type().await else {
         return Err(Error::invalid(format!("Unable to determine MIME type for image [{}].", file.name().unwrap_or_default())));
     };
