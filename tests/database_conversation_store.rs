@@ -385,7 +385,11 @@ async fn it_writes_conversations_to_the_default_tables(_app: Application) {
 
 #[laravel::test(app = app_with_custom_tables)]
 async fn it_writes_to_overridden_table_names_from_config(_app: Application) {
+    // The migrations create the configured tables; PHP creates them in the test, after migrating.
     db::transaction(async |tx| {
+        if tx.schema().has_table("custom_conversations").await? {
+            return Ok(());
+        }
         tx.schema()
             .create("custom_conversations", |table| {
                 table.string("id").length(36).primary();
@@ -402,7 +406,8 @@ async fn it_writes_to_overridden_table_names_from_config(_app: Application) {
     let conversation_id = store().store_conversation(Some("user"), Some(&user()), "Hello", None).await.unwrap();
 
     assert!(db::table("custom_conversations").filter(col("id").eq(conversation_id.clone())).exists().await.unwrap());
-    assert!(!db::table(CONVERSATIONS).filter(col("id").eq(conversation_id)).exists().await.unwrap());
+    let default_table = db::connection("sqlite").unwrap().schema().has_table(CONVERSATIONS).await.unwrap();
+    assert!(!default_table || !db::table(CONVERSATIONS).filter(col("id").eq(conversation_id)).exists().await.unwrap());
 }
 
 #[laravel::test(app = app)]

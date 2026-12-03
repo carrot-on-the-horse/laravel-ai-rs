@@ -13,11 +13,13 @@ pub fn configure() -> ApplicationBuilder {
         })
 }
 
-/// An application with a fresh SQLite database holding the conversation tables.
+/// An application with a fresh SQLite database holding the conversation tables. The database is
+/// in memory, one per test: with the framework's file-backed slots, test binaries running at once
+/// intermittently failed to boot with "database is locked".
 pub fn configure_with_database() -> ApplicationBuilder {
     std::fs::create_dir_all(concat!(env!("CARGO_MANIFEST_DIR"), "/target/test-database")).unwrap();
     configure()
-        .with_envs([("DB_CONNECTION", "sqlite"), ("DATABASE_URL", "sqlite://target/test-database/ai.sqlite?mode=rwc")])
+        .with_envs([("DB_CONNECTION", "sqlite"), ("DATABASE_URL", "sqlite::memory:")])
         .refresh_database()
 }
 
