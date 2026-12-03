@@ -12,6 +12,7 @@ pub(crate) fn text_gateway(driver: &str, _settings: &Map<String, Value>) -> Opti
         "openai" => Some(Arc::new(crate::gateway::openai::OpenAiGateway::new())),
         "anthropic" => Some(Arc::new(crate::gateway::anthropic::AnthropicGateway::new())),
         "gemini" => Some(Arc::new(crate::gateway::gemini::GeminiGateway::new())),
+        "mistral" => Some(Arc::new(crate::gateway::mistral::MistralGateway::new())),
         _ => None,
     }
 }
@@ -23,6 +24,7 @@ pub(crate) fn embedding_gateway(driver: &str) -> Option<Arc<dyn EmbeddingGateway
         "cohere" => Some(Arc::new(crate::gateway::cohere::CohereGateway)),
         "voyageai" => Some(Arc::new(crate::gateway::voyageai::VoyageAiGateway)),
         "jina" => Some(Arc::new(crate::gateway::jina::JinaGateway)),
+        "mistral" => Some(Arc::new(crate::gateway::mistral::MistralGateway::new())),
         _ => None,
     }
 }
@@ -40,6 +42,7 @@ pub(crate) fn audio_gateway(driver: &str) -> Option<Arc<dyn crate::audio::AudioG
         "openai" => Some(Arc::new(crate::gateway::openai::OpenAiGateway::new())),
         "gemini" => Some(Arc::new(crate::gateway::gemini::GeminiGateway::new())),
         "eleven" => Some(Arc::new(crate::gateway::elevenlabs::ElevenLabsGateway)),
+        "mistral" => Some(Arc::new(crate::gateway::mistral::MistralGateway::new())),
         _ => None,
     }
 }
@@ -49,6 +52,7 @@ pub(crate) fn transcription_gateway(driver: &str) -> Option<Arc<dyn crate::trans
         "openai" => Some(Arc::new(crate::gateway::openai::OpenAiGateway::new())),
         "gemini" => Some(Arc::new(crate::gateway::gemini::GeminiGateway::new())),
         "eleven" => Some(Arc::new(crate::gateway::elevenlabs::ElevenLabsGateway)),
+        "mistral" => Some(Arc::new(crate::gateway::mistral::MistralGateway::new())),
         _ => None,
     }
 }

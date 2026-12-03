@@ -9,6 +9,7 @@ pub mod elevenlabs;
 pub mod voyageai;
 pub mod gemini;
 pub mod jina;
+pub mod mistral;
 pub mod openai;
 pub mod options;
 mod structured;

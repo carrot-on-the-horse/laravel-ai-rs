@@ -69,6 +69,7 @@ impl Provider {
             "cohere" => "embed-v4.0",
             "voyageai" => "voyage-4",
             "jina" => "jina-embeddings-v4",
+            "mistral" => "mistral-embed-2312",
             _ => "",
         }
         .to_string()
@@ -82,6 +83,7 @@ impl Provider {
             "gemini" => 3072,
             "voyageai" => 1024,
             "jina" => 2048,
+            "mistral" => 1024,
             _ => 1536,
         }
     }
@@ -278,6 +280,8 @@ fn default_text_model(driver: &str, kind: &str) -> &'static str {
         ("gemini", "cheapest") => "gemini-3.1-flash-lite",
         ("gemini", "smartest") => "gemini-4-carbon",
         ("gemini", _) => "gemini-4-hydrogen",
+        ("mistral", "cheapest") => "mistral-small-2603",
+        ("mistral", _) => "mistral-large-4-0",
         _ => "",
     }
 }
