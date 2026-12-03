@@ -33,7 +33,7 @@ pub enum Error {
     #[error("Could not connect to AI provider [{provider}].")]
     ProviderConnection { provider: String, source: laravel::http::client::Error },
     /// PHP's `InvalidApiKeyException`.
-    #[error("Missing or invalid API key for AI provider [{provider}]. {source}")]
+    #[error("Missing or invalid API key for AI provider [{provider}]. {}", request_exception_message(source))]
     InvalidApiKey { provider: String, source: laravel::http::client::Error },
     /// PHP's `StreamErrorException`: the provider reported an error in the stream, or ended it
     /// without completing the step.
@@ -74,6 +74,19 @@ impl laravel::http::IntoResponse for Error {
             _ => (StatusCode::INTERNAL_SERVER_ERROR, Json(serde_json::json!({"message": "Server Error"}))).into_response(),
         }
     }
+}
+
+/// Laravel's `RequestException` message: the status, then the body cut at 120 characters.
+fn request_exception_message(error: &laravel::http::client::Error) -> String {
+    let Some(response) = error.response() else {
+        return error.to_string();
+    };
+    let body = response.text();
+    let summary = match body.char_indices().nth(120) {
+        Some((cut, _)) => format!("{} (truncated...)", &body[..cut]),
+        None => body.into_owned(),
+    };
+    format!("HTTP request returned status code {}:\n{summary}\n", response.status().as_u16())
 }
 
 impl Error {
