@@ -39,9 +39,23 @@ impl std::fmt::Debug for AgentPrompt {
 }
 
 impl AgentPrompt {
-    /// A copy of the prompt with different text (PHP's `$prompt->revise()`).
+    /// A copy of the prompt with different text (PHP's `$prompt->revise()`). A resume carries no
+    /// prompt text, so it stays as it is.
     pub fn revise(&self, prompt: impl Into<String>) -> Self {
+        if self.has_approval_decisions() {
+            return self.clone();
+        }
         Self { prompt: prompt.into(), ..self.clone() }
+    }
+
+    /// PHP's `$prompt->prepend()`: the text, a blank line, then the prompt.
+    pub fn prepend(&self, prompt: &str) -> Self {
+        self.revise(format!("{prompt}\n\n{}", self.prompt))
+    }
+
+    /// PHP's `$prompt->append()`: the prompt, a blank line, then the text.
+    pub fn append(&self, prompt: &str) -> Self {
+        self.revise(format!("{}\n\n{prompt}", self.prompt))
     }
 
     /// PHP's `$prompt->contains($text)`.

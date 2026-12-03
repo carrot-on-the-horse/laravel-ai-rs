@@ -724,3 +724,25 @@ impl Agent for NonBroadcastingToolAgent {
         laravel_ai_rs::streaming::WithoutBroadcasting::new(["tool_result", "tool_call"]).ok()
     }
 }
+
+/// tests/Fixtures/Agents/RememberingUngatedApprovableAgent.php
+#[derive(Default)]
+#[allow(dead_code)]
+pub struct RememberingUngatedApprovableAgent {
+    pub conversation: laravel_ai_rs::conversations::Conversation,
+}
+
+impl Agent for RememberingUngatedApprovableAgent {
+    fn instructions(&self) -> String {
+        "You are a helpful assistant that always uses the available tool to generate a number.".into()
+    }
+
+    fn conversation(&self) -> Option<&laravel_ai_rs::conversations::Conversation> {
+        Some(&self.conversation)
+    }
+
+    fn tools(&self) -> Vec<Arc<dyn Tool>> {
+        use laravel_ai_rs::ToolApprovalExt;
+        vec![ApprovableNumberGenerator.without_approval()]
+    }
+}
