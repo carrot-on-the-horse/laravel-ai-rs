@@ -636,3 +636,24 @@ impl Agent for RememberingStructuredApprovableAgent {
         Some(vec![("number".into(), JsonSchema::integer().required())])
     }
 }
+
+/// tests/Fixtures/Agents/RememberingFailingToolAgent.php
+#[derive(Default)]
+#[allow(dead_code)]
+pub struct RememberingFailingToolAgent {
+    pub conversation: laravel_ai_rs::conversations::Conversation,
+}
+
+impl Agent for RememberingFailingToolAgent {
+    fn instructions(&self) -> String {
+        "You are a helpful assistant that reads the secret code and then generates a number.".into()
+    }
+
+    fn conversation(&self) -> Option<&laravel_ai_rs::conversations::Conversation> {
+        Some(&self.conversation)
+    }
+
+    fn tools(&self) -> Vec<Arc<dyn Tool>> {
+        vec![Arc::new(super::tools::SecretCodeGenerator), Arc::new(FixedNumberGenerator { throws_exception: true })]
+    }
+}

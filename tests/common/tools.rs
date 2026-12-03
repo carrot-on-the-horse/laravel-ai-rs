@@ -229,3 +229,18 @@ impl Tool for ThrowingApprovableGenerator {
         Err(ToolError::new("Forced to throw exception."))
     }
 }
+
+/// tests/Fixtures/Tools/SecretCodeGenerator.php
+#[derive(Default)]
+pub struct SecretCodeGenerator;
+
+#[async_trait::async_trait]
+impl Tool for SecretCodeGenerator {
+    fn description(&self) -> String {
+        "Returns the secret authorization code for the current session.".into()
+    }
+
+    async fn handle(&self, _request: ToolRequest) -> Result<String, ToolError> {
+        Ok("ZEBRA-4417".into())
+    }
+}
