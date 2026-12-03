@@ -9,6 +9,7 @@ mod base_url;
 mod embedding;
 mod encrypted_reasoning;
 mod error_handling;
+mod file_gateway;
 mod image_edit;
 mod image_generation;
 mod message_mapping;
@@ -18,6 +19,7 @@ mod raw_response;
 mod reasoning;
 mod streaming;
 mod request_mapping;
+
 mod tool_call_loop;
 mod tool_mapping;
 mod tool_search;

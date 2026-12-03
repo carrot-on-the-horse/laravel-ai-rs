@@ -19,12 +19,13 @@ use crate::providers::Provider;
 use crate::responses::RawResponse;
 use crate::Error;
 
-/// PHP's `FileResponse`: a file the provider holds.
-#[derive(Debug, Clone, Default, PartialEq)]
+/// PHP's `FileResponse`: a file the provider holds. Serializing leaves out the raw response.
+#[derive(Debug, Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct FileResponse {
     pub id: String,
     pub mime: Option<String>,
     pub content: Option<String>,
+    #[serde(skip)]
     pub raw: Option<RawResponse>,
 }
 
