@@ -95,6 +95,7 @@ pub(crate) fn file_gateway(driver: &str) -> Option<Arc<dyn crate::files::FileGat
         "gemini" => Some(Arc::new(crate::gateway::gemini::GeminiGateway::new())),
         "azure" => Some(Arc::new(crate::gateway::azure::AzureOpenAiGateway::new())),
         "openrouter" => Some(Arc::new(crate::gateway::openrouter::OpenRouterFileGateway)),
+        "openai" => Some(Arc::new(crate::gateway::openai::OpenAiGateway::new())),
         _ => None,
     }
 }

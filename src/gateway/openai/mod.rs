@@ -1,6 +1,7 @@
 //! The OpenAI Responses API gateway (PHP's `Laravel\Ai\Gateway\OpenAi\OpenAiGateway`).
 
 mod attachments;
+mod files;
 mod request;
 mod response;
 mod stream;
