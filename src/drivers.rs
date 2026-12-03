@@ -15,6 +15,7 @@ pub(crate) fn text_gateway(driver: &str, _settings: &Map<String, Value>) -> Opti
         "deepseek" => Some(Arc::new(crate::gateway::deepseek::DeepSeekGateway::new())),
         "groq" => Some(Arc::new(crate::gateway::groq::GroqGateway::new())),
         "xai" => Some(Arc::new(crate::gateway::xai::XaiGateway::new())),
+        "openai-compatible" => Some(Arc::new(crate::gateway::openai_compatible::OpenAiCompatibleGateway::new())),
         _ => None,
     }
 }
@@ -24,6 +25,7 @@ pub(crate) fn embedding_gateway(driver: &str) -> Option<Arc<dyn EmbeddingGateway
         "openai" => Some(Arc::new(crate::gateway::openai::OpenAiGateway::new())),
         "gemini" => Some(Arc::new(crate::gateway::gemini::GeminiGateway::new())),
         "cohere" => Some(Arc::new(crate::gateway::cohere::CohereGateway)),
+        "openai-compatible" => Some(Arc::new(crate::gateway::openai_compatible::OpenAiCompatibleGateway::new())),
         _ => None,
     }
 }
@@ -50,6 +52,7 @@ pub(crate) fn transcription_gateway(driver: &str) -> Option<Arc<dyn crate::trans
         "openai" => Some(Arc::new(crate::gateway::openai::OpenAiGateway::new())),
         "gemini" => Some(Arc::new(crate::gateway::gemini::GeminiGateway::new())),
         "groq" => Some(Arc::new(crate::gateway::groq::GroqGateway::new())),
+        "openai-compatible" => Some(Arc::new(crate::gateway::openai_compatible::OpenAiCompatibleGateway::new())),
         _ => None,
     }
 }
@@ -57,6 +60,7 @@ pub(crate) fn transcription_gateway(driver: &str) -> Option<Arc<dyn crate::trans
 pub(crate) fn classification_gateway(driver: &str) -> Option<Arc<dyn crate::classification::ClassificationGateway>> {
     match driver {
         "gemini" => Some(Arc::new(crate::gateway::gemini::GeminiGateway::new())),
+        "openai-compatible" => Some(Arc::new(crate::gateway::openai_compatible::OpenAiCompatibleClassificationGateway)),
         _ => None,
     }
 }

@@ -78,6 +78,7 @@ impl Provider {
         }
         match self.driver() {
             "gemini" => 3072,
+            "openai-compatible" => 0,
             _ => 1536,
         }
     }

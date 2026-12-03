@@ -5,3 +5,8 @@
 
 pub(crate) mod chat;
 pub(crate) mod chat_stream;
+mod classification;
+mod gateway;
+
+pub use classification::OpenAiCompatibleClassificationGateway;
+pub use gateway::OpenAiCompatibleGateway;
