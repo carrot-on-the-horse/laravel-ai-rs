@@ -25,7 +25,7 @@ use crate::Error;
 use crate::queued_generation::{QueuedGenerationResponse, generation_job};
 
 /// PHP's `TranscriptionSegment`.
-#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct TranscriptionSegment {
     pub text: String,
     pub speaker: String,
@@ -40,7 +40,7 @@ impl TranscriptionSegment {
 }
 
 /// PHP's `TranscriptionUsage`: text usage plus the audio seconds billed.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
 pub struct TranscriptionUsage {
     pub input_tokens: u64,
     pub output_tokens: u64,
@@ -68,7 +68,7 @@ impl TranscriptionUsage {
 }
 
 /// PHP's `TranscriptionResponse`.
-#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct TranscriptionResponse {
     pub text: String,
     pub segments: Vec<TranscriptionSegment>,

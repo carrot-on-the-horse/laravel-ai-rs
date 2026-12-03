@@ -26,7 +26,7 @@ use crate::responses::data::Meta;
 use crate::Error;
 
 /// PHP's `ImageUsage`: text usage plus the image tokens of each direction.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ImageUsage {
     pub input_tokens: u64,
     pub output_tokens: u64,
@@ -38,7 +38,7 @@ pub struct ImageUsage {
 }
 
 /// PHP's `GeneratedImage`: base64 image data and its mime type.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct GeneratedImage {
     pub image: String,
     pub mime: Option<String>,
@@ -85,7 +85,7 @@ impl GeneratedImage {
 }
 
 /// PHP's `ImageResponse`.
-#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct ImageResponse {
     pub images: Vec<GeneratedImage>,
     pub usage: ImageUsage,

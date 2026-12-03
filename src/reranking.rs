@@ -4,7 +4,7 @@
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
 use crate::agent::ProviderSelection;
@@ -16,7 +16,7 @@ use crate::responses::data::Meta;
 use crate::Error;
 
 /// PHP's `RankedDocument`: a document, its index in the input, and its relevance.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct RankedDocument {
     pub index: usize,
     pub document: String,
@@ -35,8 +35,9 @@ impl std::fmt::Display for RankedDocument {
     }
 }
 
-/// PHP's `RerankingUsage`.
-#[derive(Debug, Clone, Copy, Default, PartialEq)]
+/// PHP's `RerankingUsage`. It reads back what it writes: the `output_tokens` it always
+/// writes as 0 is ignored.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Deserialize)]
 pub struct RerankingUsage {
     pub input_tokens: u64,
     pub search_units: Option<f64>,
@@ -56,7 +57,7 @@ impl Serialize for RerankingUsage {
 }
 
 /// PHP's `RerankingResponse`: the documents, most relevant first.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RerankingResponse {
     pub results: Vec<RankedDocument>,
     pub usage: RerankingUsage,

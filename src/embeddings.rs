@@ -64,7 +64,7 @@ impl From<File> for EmbeddingInput {
 }
 
 /// PHP's `EmbeddingsResponse`.
-#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct EmbeddingsResponse {
     pub embeddings: Vec<Vec<f64>>,
     pub usage: Usage,
