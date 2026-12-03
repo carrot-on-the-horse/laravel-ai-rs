@@ -67,6 +67,10 @@ pub struct QueuedRun {
     decisions: Option<Decisions>,
     attachments: Vec<Value>,
     provider: Option<ProviderSelection>,
+    /// The encrypted configurations of the on-demand providers in a failover list, rebuilt by the
+    /// worker. A single provider travels by name, as PHP coerces it to its name.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    on_demand: Vec<String>,
     model: Option<String>,
 }
 
@@ -88,6 +92,7 @@ impl QueuedRun {
             decisions,
             attachments: attachments.iter().map(File::to_value).collect(),
             provider: None,
+            on_demand: Vec::new(),
             model: None,
         })
     }
@@ -109,7 +114,29 @@ impl QueuedRun {
             .collect()
     }
 
+    /// Set the provider, keeping the configurations of the on-demand providers in a failover list.
+    /// One whose configuration can't be encrypted (the application has no key) is left for the
+    /// worker to report as not built in its process.
+    fn set_provider(&mut self, provider: ProviderSelection) {
+        self.on_demand.clear();
+        if let ProviderSelection::Failover(list) = &provider {
+            let manager = AiManager::current();
+            for (name, _) in list {
+                if let Ok(instance) = manager.text_provider(name)
+                    && instance.is_on_demand()
+                    && let Ok(config) = instance.encrypted_config()
+                {
+                    self.on_demand.push(config);
+                }
+            }
+        }
+        self.provider = Some(provider);
+    }
+
     fn pending(&self, agent: Arc<dyn Agent>) -> Result<PendingAgentPrompt, Error> {
+        for config in &self.on_demand {
+            crate::providers::Provider::rebuild(config)?;
+        }
         let input = match &self.decisions {
             Some(decisions) => PromptInput::Decisions(decisions.clone()),
             None => PromptInput::Text(self.prompt.clone()),
@@ -230,7 +257,7 @@ static INVOKE_CALLBACKS: CallbackRegistry<AgentResponse> = CallbackRegistry::new
 static BROADCAST_CALLBACKS: CallbackRegistry<StreamedAgentResponse> = CallbackRegistry::new();
 
 /// The job `queue()` dispatches: prompts the agent (PHP's `InvokeAgent`).
-#[derive(laravel::queue::Queueable)]
+#[derive(Clone, laravel::queue::Queueable)]
 pub struct InvokeAgent {
     run: QueuedRun,
     callbacks: String,
@@ -262,7 +289,7 @@ impl InvokeAgent {
     }
 
     pub fn provider(mut self, provider: impl Into<ProviderSelection>) -> Self {
-        self.run.provider = Some(provider.into());
+        self.run.set_provider(provider.into());
         self
     }
 
@@ -359,7 +386,7 @@ impl BroadcastAgent {
     }
 
     pub fn provider(mut self, provider: impl Into<ProviderSelection>) -> Self {
-        self.run.provider = Some(provider.into());
+        self.run.set_provider(provider.into());
         self
     }
 
@@ -444,7 +471,7 @@ impl<J: QueuedAgentJob> QueuedAgentResponse<J> {
 
     pub fn provider(self, provider: impl Into<ProviderSelection>) -> Self {
         let provider = provider.into();
-        self.map_run(|run| run.provider = Some(provider))
+        self.map_run(|run| run.set_provider(provider))
     }
 
     pub fn model(self, model: impl Into<String>) -> Self {

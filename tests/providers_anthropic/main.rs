@@ -11,6 +11,7 @@ mod prompt_cache;
 mod provider_options;
 mod provider_tool_calls;
 mod message_mapping;
+mod on_demand_provider;
 mod raw_response;
 mod reasoning;
 mod request_mapping;

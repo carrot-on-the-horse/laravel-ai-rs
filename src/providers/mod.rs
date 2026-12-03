@@ -26,6 +26,61 @@ impl std::fmt::Display for Provider {
     }
 }
 
+/// PHP's `Provider::__serialize()`: an on-demand provider travels as its encrypted configuration,
+/// so its key stays out of the payload; a configured provider travels by name.
+impl serde::Serialize for Provider {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::{Error as _, SerializeMap};
+        let mut map = serializer.serialize_map(Some(1))?;
+        if self.is_on_demand() {
+            map.serialize_entry("config", &self.encrypted_config().map_err(S::Error::custom)?)?;
+        } else {
+            map.serialize_entry("name", self.name())?;
+        }
+        map.end()
+    }
+}
+
+/// PHP's `Provider::__unserialize()`: an on-demand provider is rebuilt from its configuration, a
+/// configured one resolved by name.
+impl<'de> serde::Deserialize<'de> for Provider {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        use serde::de::Error as _;
+        #[derive(serde::Deserialize)]
+        struct Serialized {
+            config: Option<String>,
+            name: Option<String>,
+        }
+        let data = Serialized::deserialize(deserializer)?;
+        let manager = crate::manager::AiManager::current();
+        let provider = match (data.config, data.name) {
+            (Some(config), _) => Self::rebuild(&config),
+            (None, Some(name)) => manager.text_provider(&name),
+            (None, None) => Err(Error::invalid("A serialized provider names neither a configuration nor a provider.")),
+        }
+        .map_err(D::Error::custom)?;
+        Ok(provider.with_gateway(provider.gateway()))
+    }
+}
+
+impl Provider {
+    /// Whether the provider was built at runtime (PHP's `Ai::build()`).
+    pub fn is_on_demand(&self) -> bool {
+        self.config.get("ondemand").and_then(Value::as_bool).unwrap_or(false)
+    }
+
+    /// The provider's configuration, encrypted with the application's key.
+    pub(crate) fn encrypted_config(&self) -> Result<String, Error> {
+        laravel::crypt::encrypt(&self.config).map_err(Error::Laravel)
+    }
+
+    /// Build again the on-demand provider an [`encrypted_config`](Self::encrypted_config) describes.
+    pub(crate) fn rebuild(encrypted: &str) -> Result<Arc<Provider>, Error> {
+        let config: Map<String, Value> = laravel::crypt::decrypt(encrypted).map_err(Error::Laravel)?;
+        crate::manager::AiManager::current().build(config)
+    }
+}
+
 impl Provider {
     pub fn new(config: Map<String, Value>, gateway: Arc<dyn TextGateway>) -> Self {
         Self { config, gateway }

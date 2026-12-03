@@ -9,6 +9,7 @@ use serde_json::{Map, Value};
 
 use crate::json_schema::Type;
 use crate::lab::Lab;
+use crate::providers::Provider;
 use crate::messages::Message;
 use crate::middleware::StepMiddleware;
 use crate::tool::Tool;
@@ -25,6 +26,26 @@ pub struct CacheControl {
 pub enum ProviderSelection {
     One(String),
     Failover(Vec<(String, Option<String>)>),
+}
+
+/// A built or configured provider, by name (PHP coerces a single provider to its name).
+impl From<&Provider> for ProviderSelection {
+    fn from(provider: &Provider) -> Self {
+        ProviderSelection::One(provider.name().into())
+    }
+}
+
+impl From<&Arc<Provider>> for ProviderSelection {
+    fn from(provider: &Arc<Provider>) -> Self {
+        provider.as_ref().into()
+    }
+}
+
+/// A failover list of built or configured providers.
+impl<const N: usize> From<[&Arc<Provider>; N]> for ProviderSelection {
+    fn from(providers: [&Arc<Provider>; N]) -> Self {
+        ProviderSelection::Failover(providers.into_iter().map(|p| (p.name().to_string(), None)).collect())
+    }
 }
 
 impl From<Lab> for ProviderSelection {
