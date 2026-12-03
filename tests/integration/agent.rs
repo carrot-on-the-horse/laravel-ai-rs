@@ -436,9 +436,10 @@ fn docs_app() -> Application {
 #[laravel::test(app = docs_app)]
 #[ignore = "live: set AI_LIVE=1"]
 async fn agents_can_analyze_text_document_attachments(_app: Application) {
+    // One fake for the whole test: a second fake can't be installed once the disk resolved.
+    let disk = laravel::storage::fake("docs").unwrap();
     for case in live::cases(AGENT_DOCUMENT_PROVIDERS) {
         case.announce();
-        let disk = laravel::storage::fake("docs").unwrap();
         disk.put("document-one.txt", "The capital of France is Paris.").await.unwrap();
         disk.put("document-two.txt", "The capital of Japan is Tokyo.").await.unwrap();
         disk.put("document-three.txt", "The capital of Australia is Canberra.").await.unwrap();
@@ -501,7 +502,13 @@ async fn a_throwing_tool_returns_its_failure_to_the_model(_app: Application) {
 
         assert!(!response.tool_results.is_empty());
         assert_eq!(response.tool_results[0].error(), Some("The tool call failed: Forced to throw exception."));
-        assert!(!response.text.is_empty());
+        assert!(
+            !response.text.is_empty(),
+            "empty reply after the failed tool: {} steps, last finish {:?}, structured {:?}",
+            response.steps.len(),
+            response.steps.last().map(|s| &s.finish_reason),
+            response.structured
+        );
         events.assert_dispatched::<ToolFailed>();
     }
 }

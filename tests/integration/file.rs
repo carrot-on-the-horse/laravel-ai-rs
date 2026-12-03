@@ -48,9 +48,9 @@ async fn can_store_files_from_local_paths(_app: Application) {
 #[laravel::test(app = live::app)]
 #[ignore = "live: set AI_LIVE=1"]
 async fn can_store_files_from_storage_paths(_app: Application) {
+    let disk = laravel::storage::fake("local").unwrap();
     for case in live::providers(FILE_PROVIDERS) {
         case.announce();
-        let disk = laravel::storage::fake("local").unwrap();
         disk.put("document.txt", "Hello, World!").await.unwrap();
 
         let response = Document::from_storage("document.txt", Some("local")).put().provider(case.provider).await.unwrap();
@@ -84,9 +84,9 @@ async fn can_store_files_from_remote_paths(_app: Application) {
 #[laravel::test(app = live::app)]
 #[ignore = "live: set AI_LIVE=1"]
 async fn exception_is_thrown_if_stored_file_does_not_exist(_app: Application) {
+    let _disk = laravel::storage::fake("local").unwrap();
     for case in live::providers(FILE_PROVIDERS) {
         case.announce();
-        let _disk = laravel::storage::fake("local").unwrap();
 
         let result = Document::from_storage("missing-document.pdf", Some("local")).put().provider(case.provider).await;
 
