@@ -463,3 +463,52 @@ pub(crate) fn filled(value: &Value) -> bool {
         _ => true,
     }
 }
+
+/// PHP's `array_filter()`: the entries that are not null, false, zero or empty.
+pub(crate) fn array_filter(map: Map<String, Value>) -> Map<String, Value> {
+    map.into_iter()
+        .filter(|(_, value)| match value {
+            Value::Null => false,
+            Value::Bool(flag) => *flag,
+            Value::String(text) => !text.is_empty() && text != "0",
+            Value::Number(number) => number.as_f64() != Some(0.0),
+            Value::Array(items) => !items.is_empty(),
+            Value::Object(map) => !map.is_empty(),
+        })
+        .collect()
+}
+
+/// PHP's `array_merge($base, $overrides)` as multipart form fields; null values are left out.
+pub(crate) fn form_fields(base: &Map<String, Value>, overrides: &Map<String, Value>) -> Vec<(String, String)> {
+    let mut merged = base.clone();
+    merged.extend(overrides.clone());
+    merged.into_iter().filter_map(|(name, value)| Some((name, form_value(&value)?))).collect()
+}
+
+/// A multipart form field's text, as PHP sends a scalar.
+fn form_value(value: &Value) -> Option<String> {
+    match value {
+        Value::Null => None,
+        Value::String(text) => Some(text.clone()),
+        Value::Bool(flag) => Some(if *flag { "1" } else { "0" }.into()),
+        Value::Number(number) => Some(number.to_string()),
+        other => Some(other.to_string()),
+    }
+}
+
+/// Post the audio and form fields to `audio/transcriptions` as a multipart request.
+pub(crate) async fn transcribe<G: ChatCompletions>(
+    gateway: &G,
+    provider: &Provider,
+    audio: &File,
+    timeout: u64,
+    fields: Vec<(String, String)>,
+) -> Result<laravel::http::client::Response, Error> {
+    let mime = audio.resolve_mime_type().await;
+    let mut attachment = laravel::http::client::Attachment::from_data(audio.content().await?, crate::transcription::audio_filename(audio, mime.as_deref()));
+    if let Some(mime) = &mime {
+        attachment = attachment.mime(mime.clone());
+    }
+    let request = gateway.client(provider, Some(timeout))?.attach("file", attachment).post("audio/transcriptions").form(&fields);
+    with_error_handling(gateway, provider.name(), request).await
+}

@@ -8,6 +8,7 @@ pub mod cohere;
 pub mod deepseek;
 pub mod voyageai;
 pub mod gemini;
+pub mod groq;
 pub mod jina;
 pub mod openai;
 pub mod openai_compatible;

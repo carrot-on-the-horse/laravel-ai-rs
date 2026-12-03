@@ -273,6 +273,8 @@ fn default_text_model(driver: &str, kind: &str) -> &'static str {
         ("gemini", _) => "gemini-4-hydrogen",
         ("deepseek", "smartest") => "deepseek-v4-pro",
         ("deepseek", _) => "deepseek-flash",
+        ("groq", "cheapest") => "openai/gpt-oss-20b",
+        ("groq", _) => "openai/gpt-oss-120b",
         _ => "",
     }
 }

@@ -13,6 +13,7 @@ pub(crate) fn text_gateway(driver: &str, _settings: &Map<String, Value>) -> Opti
         "anthropic" => Some(Arc::new(crate::gateway::anthropic::AnthropicGateway::new())),
         "gemini" => Some(Arc::new(crate::gateway::gemini::GeminiGateway::new())),
         "deepseek" => Some(Arc::new(crate::gateway::deepseek::DeepSeekGateway::new())),
+        "groq" => Some(Arc::new(crate::gateway::groq::GroqGateway::new())),
         _ => None,
     }
 }
@@ -46,6 +47,7 @@ pub(crate) fn transcription_gateway(driver: &str) -> Option<Arc<dyn crate::trans
     match driver {
         "openai" => Some(Arc::new(crate::gateway::openai::OpenAiGateway::new())),
         "gemini" => Some(Arc::new(crate::gateway::gemini::GeminiGateway::new())),
+        "groq" => Some(Arc::new(crate::gateway::groq::GroqGateway::new())),
         _ => None,
     }
 }
