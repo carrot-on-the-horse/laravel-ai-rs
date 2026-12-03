@@ -179,7 +179,8 @@ impl StreamableAgentResponse {
     pub fn headers(&self) -> Vec<(&'static str, &'static str)> {
         match &self.protocol {
             Some(protocol) => protocol.headers(),
-            None => vec![("cache-control", "no-cache, no-transform")],
+            // Without these a proxy may buffer or transcode the body, holding every event back until the run ends...
+            None => vec![("cache-control", "no-cache, no-transform"), ("x-accel-buffering", "no")],
         }
     }
 
