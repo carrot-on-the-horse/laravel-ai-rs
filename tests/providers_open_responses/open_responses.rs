@@ -1,9 +1,8 @@
 //! Ported from tests/Feature/Providers/OpenResponses/OpenResponsesTest.php.
 //!
 //! PHP changes config mid-test with `config([...])`; here each variant is its own configured
-//! provider (or the app is built with the changed settings). PHP's `Ai::build()` on-demand
-//! provider has no Rust counterpart, so its test builds the same settings as a configured
-//! provider (`on-demand`) and checks the same headers, URL, model and tool choices.
+//! provider (or the app is built with the changed settings). PHP's `Ai::build()` is
+//! `AiManager::build()`.
 //! `LabProviderOptionsAgent` is a local agent taking options per provider name.
 
 use std::sync::{Arc, Mutex};
@@ -628,28 +627,23 @@ async fn streaming_multi_step_tool_calls_emit_tool_input_call_and_result_events(
     assert_eq!(stream.text.as_deref(), Some("Result is 72019"));
 }
 
-fn on_demand_app() -> Application {
-    app_with(|config| {
-        let Value::Object(settings) = json!({
-            "name": "on-demand",
-            "driver": "open-responses",
-            "url": "http://localhost:9090/v1",
-            "key": "secret-key",
-            "headers": {"X-Custom-Header": "abc123"},
-            "models": {"text": {"default": "on-demand-model"}},
-        }) else {
-            unreachable!()
-        };
-        config.providers.insert("on-demand".into(), settings);
-    })
-}
-
-#[laravel::test(app = on_demand_app)]
+#[laravel::test(app = app)]
 async fn custom_headers_tool_choice_and_on_demand_ai_build_work_for_open_responses(_app: Application) {
     let http = client::fake().with(
         "*",
         client::sequence().push(client::response().json(body_json(json!([function_call()]), json!({})))).push(text_response("72019")),
     );
+
+    let Value::Object(config) = json!({
+        "driver": "open-responses",
+        "url": "http://localhost:9090/v1",
+        "key": "secret-key",
+        "headers": {"X-Custom-Header": "abc123"},
+        "models": {"text": {"default": "on-demand-model"}},
+    }) else {
+        unreachable!()
+    };
+    let provider = laravel_ai_rs::manager::AiManager::current().build(config).unwrap();
 
     let response = AssistantAgent
         .with_tools(fixed())
@@ -658,7 +652,7 @@ async fn custom_headers_tool_choice_and_on_demand_ai_build_work_for_open_respons
             next(step.with_tool_choice(Some(choice)))
         })])
         .prompt("Fetch a number.")
-        .provider("on-demand")
+        .provider(&provider)
         .await
         .unwrap();
 
