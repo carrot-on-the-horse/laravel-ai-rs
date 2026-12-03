@@ -19,6 +19,7 @@ use crate::gateway::fake::FakeTextGateway;
 use crate::prompt::AgentPrompt;
 use crate::providers::{Provider, UnsupportedGateway};
 use crate::Error;
+use serde_json::{Map, Value};
 
 /// Fakes and recorded prompts. It is registered as a configuration section, so each
 /// application (and so each test) has its own, reachable from synchronous helpers.
@@ -50,7 +51,13 @@ pub struct AiState {
     recorded_rerankings: Mutex<Vec<RerankingPrompt>>,
     conversation_store: Mutex<Option<Arc<dyn crate::conversations::ConversationStore>>>,
     title_agent: Mutex<Option<crate::conversations::TitleAgentFactory>>,
+    on_demand_providers: Mutex<indexmap::IndexMap<String, Map<String, Value>>>,
+    extensions: Mutex<HashMap<String, DriverFactory>>,
 }
+
+/// A custom driver registered with `AiManager::extend`: builds the gateway for a provider's
+/// settings.
+pub type DriverFactory = Arc<dyn Fn(&Map<String, Value>) -> Arc<dyn TextGateway> + Send + Sync>;
 
 #[derive(Clone)]
 pub struct AiManager {
@@ -88,15 +95,72 @@ impl AiManager {
         self.config.section::<AiConfig>()
     }
 
-    /// A configured provider by name, with its driver's gateway.
+    /// A configured or on-demand provider by name, with its driver's gateway.
     pub fn text_provider(&self, name: &str) -> Result<Arc<Provider>, Error> {
-        let Some(settings) = self.config().providers.get(name) else {
-            return Err(Error::invalid(format!("AI provider [{name}] is not defined.")));
-        };
+        let settings = self.instance_config(name)?;
         let driver = settings.get("driver").and_then(|d| d.as_str()).unwrap_or(name).to_string();
-        let gateway: Arc<dyn TextGateway> = crate::drivers::text_gateway(&driver, settings)
-            .unwrap_or_else(|| Arc::new(UnsupportedGateway(driver.clone())));
-        Ok(Arc::new(Provider::new(settings.clone(), gateway)))
+        let extension = self.state().extensions.lock().unwrap_or_else(|e| e.into_inner()).get(&driver).cloned();
+        let gateway: Arc<dyn TextGateway> = match extension {
+            Some(factory) => factory(&settings),
+            None => crate::drivers::text_gateway(&driver, &settings).unwrap_or_else(|| Arc::new(UnsupportedGateway(driver.clone()))),
+        };
+        Ok(Arc::new(Provider::new(settings, gateway)))
+    }
+
+    /// PHP's `getInstanceConfig()`: an on-demand provider's settings, else the configured ones.
+    fn instance_config(&self, name: &str) -> Result<Map<String, Value>, Error> {
+        if let Some(settings) = self.state().on_demand_providers.lock().unwrap_or_else(|e| e.into_inner()).get(name) {
+            return Ok(settings.clone());
+        }
+        if let Some(settings) = self.config().providers.get(name) {
+            return Ok(settings.clone());
+        }
+        if name.starts_with("ondemand_") {
+            return Err(Error::invalid(format!(
+                "On-demand provider [{name}] was not built in this process. Build it where the work runs, such as the agent's provider() method."
+            )));
+        }
+        Err(Error::invalid(format!("AI provider [{name}] is not defined.")))
+    }
+
+    /// PHP's `Ai::build()`: a provider built at runtime from `config`, named by its `name` or
+    /// after the configuration itself. It may not take a configured or built-in provider's name.
+    pub fn build(&self, config: Map<String, Value>) -> Result<Arc<Provider>, Error> {
+        let name = match config.get("name").and_then(Value::as_str) {
+            Some(name) => name.to_string(),
+            None => {
+                use md5::{Digest, Md5};
+                let digest = Md5::digest(Value::Object(config.clone()).to_string().as_bytes());
+                format!("ondemand_{}", digest.iter().map(|b| format!("{b:02x}")).collect::<String>())
+            }
+        };
+        if self.config().providers.contains_key(&name) || crate::lab::Lab::try_from_str(&name).is_some() {
+            return Err(Error::invalid(format!("The provider name [{name}] is already taken.")));
+        }
+        let mut settings = config;
+        settings.insert("ondemand".into(), true.into());
+        settings.insert("name".into(), name.clone().into());
+        self.state().on_demand_providers.lock().unwrap_or_else(|e| e.into_inner()).insert(name.clone(), settings);
+        self.text_provider(&name)
+    }
+
+    /// PHP's `flushState()`: forget the on-demand providers built during this operation.
+    pub fn flush_state(&self) {
+        self.state().on_demand_providers.lock().unwrap_or_else(|e| e.into_inner()).clear();
+    }
+
+    /// PHP's `Ai::extend()`: build the gateway of providers using `driver` with `factory`.
+    pub fn extend(&self, driver: impl Into<String>, factory: impl Fn(&Map<String, Value>) -> Arc<dyn TextGateway> + Send + Sync + 'static) {
+        self.state().extensions.lock().unwrap_or_else(|e| e.into_inner()).insert(driver.into(), Arc::new(factory));
+    }
+
+    /// A provider that generates audio; others fail with PHP's `LogicException`.
+    pub fn audio_provider(&self, name: &str) -> Result<Arc<Provider>, Error> {
+        let provider = self.text_provider(name)?;
+        if crate::drivers::audio_gateway(provider.driver()).is_none() {
+            return Err(Error::Logic(format!("Provider [{}] does not support audio generation.", provider.driver())));
+        }
+        Ok(provider)
     }
 
     /// The provider an agent prompt runs on: faked agents get their fake gateway.

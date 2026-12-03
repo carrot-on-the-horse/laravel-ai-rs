@@ -19,6 +19,13 @@ impl std::fmt::Debug for Provider {
     }
 }
 
+/// PHP's `(string) $provider`: the driver name.
+impl std::fmt::Display for Provider {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.driver())
+    }
+}
+
 impl Provider {
     pub fn new(config: Map<String, Value>, gateway: Arc<dyn TextGateway>) -> Self {
         Self { config, gateway }
@@ -34,6 +41,18 @@ impl Provider {
 
     pub fn config(&self) -> &Map<String, Value> {
         &self.config
+    }
+
+    /// PHP's `providerCredentials()`.
+    pub fn provider_credentials(&self) -> Map<String, Value> {
+        let mut credentials = Map::new();
+        credentials.insert("key".into(), self.config.get("key").cloned().unwrap_or(Value::Null));
+        credentials
+    }
+
+    /// PHP's `additionalConfiguration()`: the settings other than the driver, key and name.
+    pub fn additional_configuration(&self) -> Map<String, Value> {
+        self.config.iter().filter(|(key, _)| !matches!(key.as_str(), "driver" | "key" | "name" | "ondemand")).map(|(k, v)| (k.clone(), v.clone())).collect()
     }
 
     pub fn gateway(&self) -> Arc<dyn TextGateway> {
