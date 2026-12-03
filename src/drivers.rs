@@ -69,3 +69,12 @@ pub(crate) fn store_gateway(driver: &str) -> Option<Arc<dyn crate::stores::Store
         _ => None,
     }
 }
+
+pub(crate) fn reranking_gateway(driver: &str) -> Option<Arc<dyn crate::reranking::RerankingGateway>> {
+    match driver {
+        "cohere" => Some(Arc::new(crate::gateway::cohere::CohereGateway)),
+        "jina" => Some(Arc::new(crate::gateway::jina::JinaGateway)),
+        "voyageai" => Some(Arc::new(crate::gateway::voyageai::VoyageAiGateway)),
+        _ => None,
+    }
+}

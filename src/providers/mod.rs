@@ -156,6 +156,21 @@ impl Provider {
         self.supports_classification()
     }
 
+    /// PHP's `defaultRerankingModel()`.
+    pub fn default_reranking_model(&self) -> String {
+        if let Some(model) = self.config().get("models").and_then(|m| m.pointer("/reranking/default")).and_then(Value::as_str) {
+            return model.to_string();
+        }
+        match self.driver() {
+            "bedrock" => "cohere.rerank-v3-5:0",
+            "jina" => "jina-reranker-v3.5",
+            "openrouter" => "cohere/rerank-4-pro",
+            "voyageai" => "rerank-3",
+            _ => "rerank-v4.0-pro",
+        }
+        .into()
+    }
+
     pub fn default_classification_model(&self) -> Result<String, Error> {
         if let Some(model) = self.config.get("models").and_then(|m| m.pointer("/classification/default")).and_then(Value::as_str) {
             return Ok(model.to_string());

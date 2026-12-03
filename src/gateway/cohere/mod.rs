@@ -1,4 +1,4 @@
-//! PHP's `CohereGateway`. Embeddings are ported; text and reranking come with their tests.
+//! PHP's `CohereGateway`. Embeddings and reranking are ported; text comes with its tests.
 
 use serde_json::{Map, Value, json};
 
@@ -76,4 +76,33 @@ pub(crate) fn vectors(list: &Value) -> Vec<Vec<f64>> {
         .flatten()
         .map(|vector| vector.as_array().into_iter().flatten().filter_map(Value::as_f64).collect())
         .collect()
+}
+
+#[async_trait::async_trait]
+impl crate::reranking::RerankingGateway for CohereGateway {
+    async fn rerank(
+        &self,
+        provider: &Provider,
+        model: &str,
+        documents: &[String],
+        query: &str,
+        limit: Option<usize>,
+        timeout: u64,
+        provider_options: &Map<String, Value>,
+    ) -> Result<crate::reranking::RerankingResponse, Error> {
+        let body = crate::reranking::rerank_body(model, query, documents, "top_n", limit, provider_options);
+        let request = Self::client(provider, timeout).post("/rerank").json(&body);
+        let response = with_error_handling(self, provider.name(), request).await?;
+        let data: Value = response.json().map_err(Error::Request)?;
+
+        Ok(crate::reranking::RerankingResponse::new(
+            crate::reranking::ranked_documents(data.get("results"), documents),
+            crate::reranking::RerankingUsage {
+                input_tokens: data.pointer("/meta/billed_units/input_tokens").and_then(Value::as_u64).unwrap_or(0),
+                search_units: data.pointer("/meta/billed_units/search_units").and_then(Value::as_f64),
+            },
+            Meta::new(provider.name(), model),
+        )
+        .with_raw_response(&response))
+    }
 }

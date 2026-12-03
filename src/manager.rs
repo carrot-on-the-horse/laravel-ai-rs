@@ -9,6 +9,7 @@ use crate::config::AiConfig;
 use crate::audio::{AudioPrompt, FakeAudioGateway};
 use crate::classification::{ClassificationPrompt, FakeClassificationGateway};
 use crate::files::uploads::{FakeFileGateway, RecordedUpload};
+use crate::reranking::{FakeRerankingGateway, RerankingPrompt};
 use crate::stores::{FakeStoreGateway, StoreCreation, StoreFileAddition};
 use crate::image::{FakeImageGateway, ImagePrompt};
 use crate::transcription::{FakeTranscriptionGateway, TranscriptionPrompt};
@@ -44,6 +45,8 @@ pub struct AiState {
     recorded_store_additions: Mutex<Vec<StoreFileAddition>>,
     recorded_store_removals: Mutex<Vec<(String, String)>>,
     sleep_fake: Mutex<Option<Vec<std::time::Duration>>>,
+    reranking_fake: Mutex<Option<Arc<FakeRerankingGateway>>>,
+    recorded_rerankings: Mutex<Vec<RerankingPrompt>>,
 }
 
 #[derive(Clone)]
@@ -286,5 +289,23 @@ impl AiManager {
 
     pub fn recorded_sleeps(&self) -> Vec<std::time::Duration> {
         self.state().sleep_fake.lock().unwrap().clone().unwrap_or_default()
+    }
+
+    pub fn fake_reranking(&self, gateway: FakeRerankingGateway) -> Arc<FakeRerankingGateway> {
+        let gateway = Arc::new(gateway);
+        *self.state().reranking_fake.lock().unwrap() = Some(gateway.clone());
+        gateway
+    }
+
+    pub fn reranking_fake(&self) -> Option<Arc<FakeRerankingGateway>> {
+        self.state().reranking_fake.lock().unwrap().clone()
+    }
+
+    pub fn record_reranking(&self, prompt: RerankingPrompt) {
+        self.state().recorded_rerankings.lock().unwrap().push(prompt);
+    }
+
+    pub fn recorded_rerankings(&self) -> Vec<RerankingPrompt> {
+        self.state().recorded_rerankings.lock().unwrap().clone()
     }
 }
