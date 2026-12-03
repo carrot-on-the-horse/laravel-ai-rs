@@ -4,9 +4,10 @@
 //! port has no OpenAI or Anthropic file gateway and no OpenAI store gateway yet, so those
 //! providers refuse file and store operations. The dot segment case runs on Azure instead of
 //! OpenAI for the same reason.
-//! The HTTP fake answers every request with an empty
-//! 200, as PHP's `Http::fake()` does; a gateway that can't parse that answer may fail, so the
-//! tests check the request that was sent, not the result.
+//!
+//! The HTTP fake answers every request with an empty 200, as PHP's `Http::fake()` does; a
+//! gateway that can't parse that answer may fail, so the tests check the request that was sent,
+//! not the result.
 
 mod common;
 
