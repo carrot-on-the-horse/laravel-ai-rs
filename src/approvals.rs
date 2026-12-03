@@ -35,7 +35,8 @@ impl Approval {
 }
 
 /// What a person decided about one pending tool call (PHP's `Decision`).
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "action", content = "value", rename_all = "snake_case")]
 pub enum Decision {
     Approve,
     /// Rejected, with the result the model sees instead (none for the default message).
@@ -107,6 +108,20 @@ impl From<bool> for Decision {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Decisions {
     decisions: indexmap::IndexMap<String, Decision>,
+}
+
+/// Stored as `[id, decision]` pairs, in order, so a queued resume keeps them.
+impl Serialize for Decisions {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.collect_seq(self.decisions.iter())
+    }
+}
+
+impl<'de> Deserialize<'de> for Decisions {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let pairs = Vec::<(String, Decision)>::deserialize(deserializer)?;
+        Decisions::new(pairs).map_err(serde::de::Error::custom)
+    }
 }
 
 impl Decisions {

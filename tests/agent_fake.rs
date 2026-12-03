@@ -1,5 +1,5 @@
-//! Ported from tests/Feature/AgentFakeTest.php (prompt responses, provider enums, timeouts).
-//! Streaming, approval and queue cases are ported with those features.
+//! Ported from tests/Feature/AgentFakeTest.php (prompt responses, queue responses, provider
+//! enums, timeouts). Streaming and approval cases are ported with those features.
 
 mod common;
 
@@ -8,10 +8,13 @@ use laravel::testing::prelude::*;
 use laravel_ai_rs::gateway::fake::{FakeResponse, FakeResponses};
 use laravel_ai_rs::manager::AiManager;
 use laravel_ai_rs::prompt::AgentPrompt;
+use laravel_ai_rs::queued::{InvokeAgent, QueuedAgentPrompt};
+use laravel_ai_rs::agent::ProviderSelection;
 use laravel_ai_rs::responses::data::{Meta, TextUsage};
 use laravel_ai_rs::responses::{RawResponse, TextResponse};
 use laravel_ai_rs::{Lab, Promptable};
 use serde_json::json;
+use std::sync::{Arc, Mutex};
 
 #[laravel::test(app = common::create)]
 async fn agents_can_be_faked(_app: Application) {
@@ -138,6 +141,88 @@ async fn structured_agents_with_empty_schemas_fall_back_to_a_text_response(_app:
 
     assert!(response.structured.is_none());
     assert_eq!(response.text, "Hello");
+}
+
+#[laravel::test(app = common::create)]
+async fn queued_agents_can_be_faked(_app: Application) {
+    let fake = AssistantAgent::fake(());
+
+    AssistantAgent.queue("First prompt").await.unwrap();
+
+    fake.assert_queued("First prompt");
+    fake.assert_not_queued("Second prompt");
+    fake.assert_queued(|prompt: &QueuedAgentPrompt| prompt.prompt == "First prompt");
+    fake.assert_not_queued(|prompt: &QueuedAgentPrompt| prompt.prompt == "Second prompt");
+}
+
+#[laravel::test(app = common::create)]
+async fn queued_agents_can_be_faked_and_then_callback_is_executed(_app: Application) {
+    let fake = AssistantAgent::fake(["First response"]);
+    let received = Arc::new(Mutex::new(None));
+    let slot = received.clone();
+
+    AssistantAgent
+        .queue("First prompt")
+        .then(move |response| *slot.lock().unwrap() = Some(response.clone()))
+        .await
+        .unwrap();
+
+    fake.assert_queued("First prompt");
+    let response = received.lock().unwrap().take().expect("then() callback was never invoked");
+    assert_eq!(response.text, "First response");
+}
+
+#[laravel::test(app = common::create)]
+async fn queued_agents_can_be_faked_and_then_callback_is_not_executed_if_queue_is_faked(_app: Application) {
+    let fake = AssistantAgent::fake(["First response"]);
+    let queue = laravel::queue::fake();
+    let received = Arc::new(Mutex::new(None));
+    let slot = received.clone();
+
+    AssistantAgent
+        .queue("First prompt")
+        .then(move |response| *slot.lock().unwrap() = Some(response.clone()))
+        .await
+        .unwrap();
+
+    fake.assert_queued("First prompt");
+    assert!(received.lock().unwrap().is_none());
+    queue.assert_pushed::<InvokeAgent>();
+}
+
+#[laravel::test(app = common::create)]
+async fn can_assert_agent_was_never_queued(_app: Application) {
+    let fake = AssistantAgent::fake(());
+
+    fake.assert_never_queued();
+}
+
+#[laravel::test(app = common::create)]
+async fn assert_queued_does_not_throw_undefined_key_when_agent_was_never_queued(_app: Application) {
+    let fake = AssistantAgent::fake(());
+
+    let failure = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| fake.assert_queued("Some prompt")))
+        .expect_err("Expected assertion to fail.");
+    let message = failure.downcast_ref::<String>().cloned().or_else(|| failure.downcast_ref::<&str>().map(|s| s.to_string()));
+    assert!(message.unwrap_or_default().contains("An expected queued prompt was not received."));
+}
+
+#[laravel::test(app = common::create)]
+async fn assert_not_queued_does_not_throw_undefined_key_when_agent_was_never_queued(_app: Application) {
+    let fake = AssistantAgent::fake(());
+
+    fake.assert_not_queued("Some prompt");
+}
+
+#[laravel::test(app = common::create)]
+async fn queued_agents_accept_ai_provider_enum(_app: Application) {
+    let fake = AssistantAgent::fake(());
+
+    AssistantAgent.queue("Enum prompt").provider(Lab::OpenAI).await.unwrap();
+
+    fake.assert_queued(|prompt: &QueuedAgentPrompt| {
+        prompt.prompt == "Enum prompt" && prompt.provider == Some(ProviderSelection::from(Lab::OpenAI))
+    });
 }
 
 #[laravel::test(app = common::create)]

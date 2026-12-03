@@ -1,10 +1,12 @@
 //! Streaming: events, the step stream gateways produce, and the response an agent's
 //! `stream()` returns.
 
+pub mod broadcast;
 pub mod events;
 pub(crate) mod response;
 pub(crate) mod sse;
 
+pub use broadcast::{IntoChannels, WithoutBroadcasting};
 pub use events::StreamEvent;
 pub use response::{StreamableAgentResponse, StreamedAgentResponse};
 

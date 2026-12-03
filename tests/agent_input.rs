@@ -5,14 +5,10 @@
 //! history does not leak into a later prompt" checks the second prompt carries none. PHP's
 //! `LogicException` from `withMessages()` is an `Error::Logic` result.
 //!
-//! Skipped:
-//! - "agent input resolves to its approval decisions before its user message", "agent input
-//!   resolves to its approval decisions when broadcasting on the queue" and "a user message keeps
-//!   its attachments when broadcasting on the queue": queued and broadcast prompts are not ported
-//!   yet. That agent input resolves to its decisions ahead of its message is checked in
-//!   `agent_input_resolves_to_its_user_message` instead.
-//! - "ad-hoc message history may be given as UI message arrays": the Vercel UI message
-//!   conversion (`Vercel::fromUiMessages`) is not ported yet.
+//! PHP's `broadcastOnQueue(.., [])` passes no channels; the Rust tests pass an empty list.
+//!
+//! Skipped: "ad-hoc message history may be given as UI message arrays": the Vercel UI message
+//! conversion (`Vercel::fromUiMessages`) is not ported yet.
 
 mod common;
 
@@ -22,7 +18,8 @@ use laravel_ai_rs::approvals::{Decision, Decisions};
 use laravel_ai_rs::files::Image;
 use laravel_ai_rs::messages::{Message, UserMessage};
 use laravel_ai_rs::prompt::AgentPrompt;
-use laravel_ai_rs::promptable::PromptInput;
+use laravel_ai_rs::queued::QueuedAgentPrompt;
+use laravel::broadcast::Channel;
 use laravel_ai_rs::{AgentInput, Error, Promptable};
 use serde_json::json;
 
@@ -79,10 +76,19 @@ async fn agent_input_resolves_to_its_user_message(_app: Application) {
     AssistantAgent.prompt(&Input { message: Some(user_message("From agent input")), decisions: None }).await.unwrap();
 
     fake.assert_prompted("From agent input");
+}
 
-    // Decisions win over the message (the queued half of PHP's spec is not ported)...
-    let both = Input { message: Some(user_message("Ignored")), decisions: Some(Decision::approve_all()) };
-    assert!(matches!(PromptInput::from(&both), PromptInput::Decisions(_)));
+#[laravel::test(app = app)]
+async fn agent_input_resolves_to_its_approval_decisions_before_its_user_message(_app: Application) {
+    let _queue = laravel::queue::fake();
+    let fake = AssistantAgent::fake(());
+
+    AssistantAgent
+        .queue(&Input { message: Some(user_message("Ignored")), decisions: Some(Decision::approve_all()) })
+        .await
+        .unwrap();
+
+    fake.assert_queued(|prompt: &QueuedAgentPrompt| prompt.has_approval_decisions());
 }
 
 #[laravel::test(app = app)]
@@ -133,4 +139,33 @@ async fn ad_hoc_message_history_does_not_leak_into_a_later_prompt(_app: Applicat
 
     fake.assert_prompted(|prompt: &AgentPrompt| prompt.prompt == "First prompt" && prompt.messages.as_ref().is_some_and(|m| m.len() == 1));
     fake.assert_prompted(|prompt: &AgentPrompt| prompt.prompt == "Second prompt" && prompt.messages.is_none());
+}
+
+#[laravel::test(app = app)]
+async fn agent_input_resolves_to_its_approval_decisions_when_broadcasting_on_the_queue(_app: Application) {
+    let _queue = laravel::queue::fake();
+    let fake = AssistantAgent::fake(());
+
+    AssistantAgent
+        .broadcast_on_queue(&Input { message: Some(user_message("Ignored")), decisions: Some(Decision::approve_all()) }, Vec::<Channel>::new())
+        .await
+        .unwrap();
+
+    fake.assert_queued(|prompt: &QueuedAgentPrompt| prompt.has_approval_decisions());
+}
+
+#[laravel::test(app = app)]
+async fn a_user_message_keeps_its_attachments_when_broadcasting_on_the_queue(_app: Application) {
+    let _queue = laravel::queue::fake();
+    let fake = AssistantAgent::fake(());
+
+    let image = Image::from_base64("aW1hZ2U=" /* base64_encode('image') */, Some("image/png"));
+    AssistantAgent
+        .broadcast_on_queue(UserMessage { content: "Hello".into(), attachments: vec![image] }, Vec::<Channel>::new())
+        .await
+        .unwrap();
+
+    fake.assert_queued(|prompt: &QueuedAgentPrompt| {
+        prompt.prompt == "Hello" && prompt.attachments.len() == 1 && prompt.attachments[0].to_value()["type"] == "base64-image"
+    });
 }

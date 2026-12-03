@@ -26,6 +26,7 @@ use crate::Error;
 pub struct AiState {
     fake_agents: Mutex<HashMap<TypeId, Arc<FakeTextGateway>>>,
     recorded_prompts: Mutex<Vec<AgentPrompt>>,
+    recorded_queued_prompts: Mutex<Vec<crate::queued::QueuedAgentPrompt>>,
     embeddings_fake: Mutex<Option<Arc<FakeEmbeddingGateway>>>,
     recorded_embeddings: Mutex<Vec<EmbeddingsPrompt>>,
     images_fake: Mutex<Option<Arc<FakeImageGateway>>>,
@@ -127,6 +128,20 @@ impl AiManager {
 
     pub fn recorded_prompts(&self, agent: TypeId) -> Vec<AgentPrompt> {
         self.state().recorded_prompts
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|p| p.agent.agent_type_id() == agent)
+            .cloned()
+            .collect()
+    }
+
+    pub fn record_queued_prompt(&self, prompt: crate::queued::QueuedAgentPrompt) {
+        self.state().recorded_queued_prompts.lock().unwrap().push(prompt);
+    }
+
+    pub fn recorded_queued_prompts(&self, agent: TypeId) -> Vec<crate::queued::QueuedAgentPrompt> {
+        self.state().recorded_queued_prompts
             .lock()
             .unwrap()
             .iter()

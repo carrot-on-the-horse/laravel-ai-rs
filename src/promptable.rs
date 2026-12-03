@@ -21,7 +21,8 @@ use crate::providers::Provider;
 use crate::responses::AgentResponse;
 use crate::responses::data::Meta;
 use crate::conversations::remember::Remembering;
-use crate::streaming::{StreamEvent, StreamableAgentResponse, StreamedAgentResponse};
+use crate::queued::{BroadcastAgent, InvokeAgent, PendingAgentBroadcast, QueuedAgentPrompt, QueuedAgentResponse};
+use crate::streaming::{IntoChannels, StreamEvent, StreamableAgentResponse, StreamedAgentResponse};
 use crate::Error;
 
 /// Methods every [`Agent`] gets: `prompt`, and `fake` with its assertions.
@@ -49,6 +50,36 @@ pub trait Promptable: Agent + Sized {
         Ok(WithMessages { agent: self, messages })
     }
 
+    /// Queue the prompt: a job prompts the agent (PHP's `queue()`). Await the returned builder to
+    /// dispatch the job.
+    fn queue(self, prompt: impl Into<PromptInput>) -> QueuedAgentResponse<InvokeAgent>
+    where
+        Self: serde::Serialize + serde::de::DeserializeOwned,
+    {
+        QueuedAgentResponse::new(InvokeAgent::new(self, prompt))
+    }
+
+    /// Queue a job that streams the agent and publishes each event to `channels` (PHP's
+    /// `broadcastOnQueue()`).
+    fn broadcast_on_queue(self, prompt: impl Into<PromptInput>, channels: impl IntoChannels) -> QueuedAgentResponse<BroadcastAgent>
+    where
+        Self: serde::Serialize + serde::de::DeserializeOwned,
+    {
+        QueuedAgentResponse::new(BroadcastAgent::new(self, prompt, channels))
+    }
+
+    /// Stream the agent, sending each event it doesn't withhold to `channels` through the
+    /// queued broadcast delivery (PHP's `broadcast()`). Await it for the fully read stream.
+    fn broadcast(self, prompt: impl Into<PromptInput>, channels: impl IntoChannels) -> PendingAgentBroadcast {
+        broadcasting(self, prompt.into(), channels, false)
+    }
+
+    /// Like [`broadcast`](Self::broadcast), publishing each event right away (PHP's
+    /// `broadcastNow()`).
+    fn broadcast_now(self, prompt: impl Into<PromptInput>, channels: impl IntoChannels) -> PendingAgentBroadcast {
+        broadcasting(self, prompt.into(), channels, true)
+    }
+
     /// Fake every prompt to this agent type in the running application.
     #[track_caller]
     fn fake(responses: impl Into<FakeResponses>) -> AgentFake {
@@ -67,6 +98,12 @@ pub trait Promptable: Agent + Sized {
 }
 
 impl<A: Agent + Sized> Promptable for A {}
+
+fn broadcasting(agent: impl Agent, prompt: PromptInput, channels: impl IntoChannels, now: bool) -> PendingAgentBroadcast {
+    let agent: Arc<dyn Agent> = Arc::new(agent);
+    let stream = PendingAgentStream(PendingAgentPrompt::from_input(agent.clone(), prompt));
+    PendingAgentBroadcast::new(stream, agent, channels.into_channels(), now)
+}
 
 /// What an agent is prompted with: text, a user message with attachments, or the decisions
 /// that resume a run paused for tool approvals.
@@ -339,6 +376,12 @@ impl IntoFuture for PendingAgentPrompt {
 /// `.await` it for a [`StreamableAgentResponse`] to read events from.
 #[must_use = "a stream does nothing until it is awaited"]
 pub struct PendingAgentStream(PendingAgentPrompt);
+
+impl From<PendingAgentPrompt> for PendingAgentStream {
+    fn from(prompt: PendingAgentPrompt) -> Self {
+        Self(prompt)
+    }
+}
 
 impl PendingAgentStream {
     pub fn provider(self, provider: impl Into<ProviderSelection>) -> Self {
@@ -660,6 +703,49 @@ impl AgentFake {
     #[track_caller]
     pub fn assert_never_prompted(&self) {
         assert!(self.prompts().is_empty(), "Unexpected prompts were received.");
+    }
+
+    /// The prompts this agent type was queued with.
+    pub fn queued_prompts(&self) -> Vec<QueuedAgentPrompt> {
+        self.manager.recorded_queued_prompts(self.agent)
+    }
+
+    #[track_caller]
+    pub fn assert_queued(&self, expected: impl QueuedPromptMatcher) {
+        assert!(
+            self.queued_prompts().iter().any(|p| expected.matches(p)),
+            "An expected queued prompt was not received."
+        );
+    }
+
+    #[track_caller]
+    pub fn assert_not_queued(&self, unexpected: impl QueuedPromptMatcher) {
+        assert!(
+            !self.queued_prompts().iter().any(|p| unexpected.matches(p)),
+            "An unexpected queued prompt was received."
+        );
+    }
+
+    #[track_caller]
+    pub fn assert_never_queued(&self) {
+        assert!(self.queued_prompts().is_empty(), "An unexpected queued prompt was received.");
+    }
+}
+
+/// A queued prompt string to match exactly, or a predicate.
+pub trait QueuedPromptMatcher {
+    fn matches(&self, prompt: &QueuedAgentPrompt) -> bool;
+}
+
+impl QueuedPromptMatcher for &str {
+    fn matches(&self, prompt: &QueuedAgentPrompt) -> bool {
+        prompt.prompt == *self
+    }
+}
+
+impl<F: Fn(&QueuedAgentPrompt) -> bool> QueuedPromptMatcher for F {
+    fn matches(&self, prompt: &QueuedAgentPrompt) -> bool {
+        self(prompt)
     }
 }
 

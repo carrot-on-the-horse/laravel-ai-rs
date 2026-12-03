@@ -13,7 +13,7 @@ fn options(value: Value) -> Option<Map<String, Value>> {
     value.as_object().cloned()
 }
 
-#[derive(Default, Clone, Copy)]
+#[derive(Default, Clone, Copy, serde::Serialize, serde::Deserialize)]
 pub struct AssistantAgent;
 
 impl Agent for AssistantAgent {
@@ -554,6 +554,7 @@ impl Agent for RememberingToolUsingAgent {
 }
 
 /// tests/Fixtures/Agents/ConversationalAgent.php
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct ConversationalAgent;
 
 impl Agent for ConversationalAgent {
@@ -692,5 +693,34 @@ impl Agent for NamedToolAgent {
 
     fn tools(&self) -> Vec<Arc<dyn Tool>> {
         vec![Arc::new(NamedTool::new(&self.tool_name))]
+    }
+}
+
+/// tests/Fixtures/Agents/NonBroadcastingTextAgent.php: `#[WithoutBroadcasting(TextDelta::class)]`
+#[derive(Default, serde::Serialize, serde::Deserialize)]
+pub struct NonBroadcastingTextAgent;
+
+impl Agent for NonBroadcastingTextAgent {
+    fn instructions(&self) -> String {
+        "You are a helpful assistant.".into()
+    }
+
+    fn without_broadcasting(&self) -> Option<laravel_ai_rs::streaming::WithoutBroadcasting> {
+        laravel_ai_rs::streaming::WithoutBroadcasting::new(["text_delta"]).ok()
+    }
+}
+
+/// tests/Fixtures/Agents/NonBroadcastingToolAgent.php:
+/// `#[WithoutBroadcasting(ToolResult::class, ToolCall::class)]`
+#[derive(Default, serde::Serialize, serde::Deserialize)]
+pub struct NonBroadcastingToolAgent;
+
+impl Agent for NonBroadcastingToolAgent {
+    fn instructions(&self) -> String {
+        "You are a helpful assistant.".into()
+    }
+
+    fn without_broadcasting(&self) -> Option<laravel_ai_rs::streaming::WithoutBroadcasting> {
+        laravel_ai_rs::streaming::WithoutBroadcasting::new(["tool_result", "tool_call"]).ok()
     }
 }

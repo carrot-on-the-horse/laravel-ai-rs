@@ -1,13 +1,13 @@
 //! Ported from tests/Feature/ToolApprovalTest.php.
 //!
-//! Skipped: "approval resumes flow through queue and broadcast delivery styles" (queued and
-//! broadcast prompts are not ported yet). PHP's `Decision::normalize` type errors for strings and
-//! arrays can't happen in Rust, where a decision is a `Decision` or a `bool` by type.
+//! Not ported: PHP's `Decision::normalize` type errors for strings and arrays can't happen in
+//! Rust, where a decision is a `Decision` or a `bool` by type.
 
 mod common;
 
 use common::agents::{ConversationalAgent, RememberingApprovableAgent};
 use common::tools::ApprovableNumberGenerator;
+use laravel::broadcast::Channel;
 use laravel::event;
 use laravel::http::client::{self, FakeResponse};
 use laravel::http::{IntoResponse, StatusCode};
@@ -15,6 +15,8 @@ use laravel::testing::prelude::*;
 use laravel_ai_rs::approvals::{Decision, Decisions, PendingApproval};
 use laravel_ai_rs::config::AiConfig;
 use laravel_ai_rs::conversations::{Participant, RemembersConversations};
+use laravel_ai_rs::prompt::AgentPrompt;
+use laravel_ai_rs::queued::QueuedAgentPrompt;
 use laravel_ai_rs::events::{ToolApprovalRequested, ToolApprovalResolved};
 use laravel_ai_rs::responses::AgentResponse;
 use laravel_ai_rs::responses::data::{Meta, TextUsage};
@@ -196,6 +198,32 @@ async fn a_paused_stream_dispatches_the_tool_approval_requested_event(_app: Appl
     response.collect_events().await.unwrap();
 
     events.assert_dispatched_where::<ToolApprovalRequested>(|e| e.pending_approvals.len() == 1 && e.pending_approvals[0].id == "call-1");
+}
+
+#[laravel::test(app = common::create)]
+async fn approval_resumes_flow_through_queue_and_broadcast_delivery_styles(_app: Application) {
+    let fake = ConversationalAgent::fake(());
+    let approves = |id: &'static str| {
+        move |decisions: Option<&Decisions>| decisions.and_then(|d| d.get(id)).is_some_and(Decision::is_approved)
+    };
+    let call_1 = || Decisions::new([("call-1", true)]).unwrap();
+
+    ConversationalAgent.queue(call_1()).await.unwrap();
+
+    fake.assert_queued(|prompt: &QueuedAgentPrompt| approves("call-1")(prompt.approval_decisions.as_ref()));
+
+    let mut response = ConversationalAgent.broadcast(call_1(), Channel::public("approvals").unwrap()).await.unwrap();
+    response.each(|_| true).await.unwrap();
+
+    fake.assert_prompted(|prompt: &AgentPrompt| approves("call-1")(prompt.approval_decisions.as_ref()));
+
+    ConversationalAgent.broadcast_on_queue(call_1(), Channel::public("approvals").unwrap()).await.unwrap();
+
+    fake.assert_queued(|prompt: &QueuedAgentPrompt| approves("call-1")(prompt.approval_decisions.as_ref()));
+
+    ConversationalAgent.queue(Decision::approve_all()).await.unwrap();
+
+    fake.assert_queued(|prompt: &QueuedAgentPrompt| approves("*")(prompt.approval_decisions.as_ref()));
 }
 
 #[laravel::test(app = app)]

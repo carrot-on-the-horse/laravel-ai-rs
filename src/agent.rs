@@ -21,7 +21,7 @@ pub struct CacheControl {
 }
 
 /// Which provider(s) an agent uses: one, or a failover list, each optionally pinned to a model.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum ProviderSelection {
     One(String),
     Failover(Vec<(String, Option<String>)>),
@@ -191,9 +191,9 @@ pub trait Agent: Send + Sync + 'static {
         false
     }
 
-    /// `#[WithoutBroadcasting]`.
-    fn without_broadcasting(&self) -> bool {
-        false
+    /// `#[WithoutBroadcasting]`: the stream event types `broadcast()` withholds.
+    fn without_broadcasting(&self) -> Option<crate::streaming::WithoutBroadcasting> {
+        None
     }
 
     /// `HasMiddleware::middleware()`: wraps every step of a run, outermost first.
@@ -339,7 +339,7 @@ impl<A: Agent> Agent for Configured<A> {
     fn repair_tool_calls(&self) -> bool {
         self.inner.repair_tool_calls()
     }
-    fn without_broadcasting(&self) -> bool {
+    fn without_broadcasting(&self) -> Option<crate::streaming::WithoutBroadcasting> {
         self.inner.without_broadcasting()
     }
     fn middleware(&self) -> Vec<Arc<dyn StepMiddleware>> {
