@@ -1,15 +1,13 @@
 //! Ported from tests/Feature/Providers/Groq/MessageMappingTest.php.
-//!
-//! Not ported: `replaying an openai-issued ag-ui tool result pairs the call and the result`,
-//! which needs AG-UI (`AgentUserInteraction`) support; it is ported with AG-UI support.
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use laravel::http::client;
 use laravel::testing::prelude::*;
+use laravel_ai_rs::agent_user_interaction::AgentUserInteraction;
 use laravel_ai_rs::files::{Document, Image};
 use laravel_ai_rs::{Error, Promptable, agent};
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use crate::common::agents::{AssistantAgent, ToolUsingAgent};
 use crate::helpers::{self, HOST, body, fake_response, fake_tool_call_response};
@@ -46,6 +44,33 @@ async fn tool_result_follow_up_maps_assistant_and_tool_result_messages(_app: App
     assert_eq!(assistant["tool_calls"][0]["function"]["name"], "FixedNumberGenerator");
     assert_eq!(tool["tool_call_id"], assistant["tool_calls"][0]["id"]);
     assert!(!tool["content"].as_str().unwrap_or_default().is_empty());
+}
+
+#[laravel::test(app = helpers::app)]
+async fn replaying_an_openai_issued_ag_ui_tool_result_pairs_the_call_and_the_result(_app: Application) {
+    let http = client::fake().with(HOST, fake_response("Yes, that account is in the list."));
+
+    let chat = AgentUserInteraction::chat(json!({
+        "threadId": "thread-1",
+        "runId": "run-1",
+        "messages": [
+            {"id": "u1", "role": "user", "content": "Which accounts can I see?"},
+            {"id": "fc_1", "role": "assistant", "toolCalls": [
+                {"id": "fc_1", "type": "function", "function": {"name": "list_accounts", "arguments": "{}"}},
+            ]},
+            {"id": "call_1", "role": "tool", "toolCallId": "fc_1", "content": "Carloans365"},
+            {"id": "u2", "role": "user", "content": "Is Carloans365 one of them?"},
+        ],
+    }));
+
+    AssistantAgent.with_messages(chat.history()).unwrap().prompt(&chat).provider("groq").await.unwrap();
+
+    http.assert_sent(|request| {
+        let messages = messages(request);
+        let assistant = messages.iter().find(|m| m["role"] == "assistant" && m.get("tool_calls").is_some());
+        let tool = messages.iter().find(|m| m["role"] == "tool");
+        assistant.is_some_and(|a| a["tool_calls"][0]["id"] == "call_1") && tool.is_some_and(|t| t["tool_call_id"] == "call_1")
+    });
 }
 
 #[laravel::test(app = helpers::app)]
