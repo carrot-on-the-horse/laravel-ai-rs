@@ -15,6 +15,7 @@ pub mod openai_compatible;
 pub mod options;
 mod structured;
 pub mod text_loop;
+pub mod xai;
 
 pub use structured::decode_structured_output;
 

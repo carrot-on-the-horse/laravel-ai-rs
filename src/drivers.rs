@@ -14,6 +14,7 @@ pub(crate) fn text_gateway(driver: &str, _settings: &Map<String, Value>) -> Opti
         "gemini" => Some(Arc::new(crate::gateway::gemini::GeminiGateway::new())),
         "deepseek" => Some(Arc::new(crate::gateway::deepseek::DeepSeekGateway::new())),
         "groq" => Some(Arc::new(crate::gateway::groq::GroqGateway::new())),
+        "xai" => Some(Arc::new(crate::gateway::xai::XaiGateway::new())),
         _ => None,
     }
 }
@@ -31,6 +32,7 @@ pub(crate) fn image_gateway(driver: &str) -> Option<Arc<dyn crate::image::ImageG
     match driver {
         "openai" => Some(Arc::new(crate::gateway::openai::OpenAiGateway::new())),
         "gemini" => Some(Arc::new(crate::gateway::gemini::GeminiGateway::new())),
+        "xai" => Some(Arc::new(crate::gateway::xai::XaiImageGateway)),
         _ => None,
     }
 }

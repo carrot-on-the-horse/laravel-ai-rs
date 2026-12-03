@@ -198,6 +198,7 @@ impl Provider {
         match self.driver() {
             "openai" | "azure" => "gpt-image-2.5-flare",
             "gemini" => "gemini-3.1-flash-image",
+            "xai" => "grok-imagine-image-2.0",
             _ => "",
         }
         .to_string()
@@ -216,6 +217,19 @@ impl Provider {
                 options.insert("image_size".into(), image_size.into());
                 if let Some(size) = size.filter(|s| !s.is_empty()) {
                     options.insert("aspect_ratio".into(), size.into());
+                }
+            }
+            "xai" => {
+                if let Some(size) = size.filter(|s| !s.is_empty()) {
+                    options.insert("aspect_ratio".into(), size.into());
+                }
+                let resolution = match quality {
+                    Some("low" | "1K") => Some("1k"),
+                    Some("medium" | "2K" | "high" | "4K") => Some("2k"),
+                    _ => None,
+                };
+                if let Some(resolution) = resolution {
+                    options.insert("resolution".into(), resolution.into());
                 }
             }
             _ => {
@@ -275,6 +289,8 @@ fn default_text_model(driver: &str, kind: &str) -> &'static str {
         ("deepseek", _) => "deepseek-flash",
         ("groq", "cheapest") => "openai/gpt-oss-20b",
         ("groq", _) => "openai/gpt-oss-120b",
+        ("xai", "cheapest") => "grok-4.20-non-reasoning",
+        ("xai", _) => "grok-4.7",
         _ => "",
     }
 }
