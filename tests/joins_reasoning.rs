@@ -19,7 +19,7 @@ fn it_drops_blocks_that_hold_no_text() {
 
 #[test]
 fn it_joins_a_collection_the_same_way_it_joins_an_array() {
-    let collection = vec!["First.".to_string(), "Second.".to_string()];
+    let collection: Vec<String> = ["First.", "Second."].map(String::from).into();
 
     assert_eq!(join_reasoning(collection.iter().map(String::as_str)), "First.\n\nSecond.");
 }

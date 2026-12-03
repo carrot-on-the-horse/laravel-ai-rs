@@ -16,10 +16,12 @@ use crate::Error;
 
 type ThenCallback<R> = Box<dyn FnOnce(&R) + Send>;
 type CatchCallback = Box<dyn FnOnce(&laravel::Error) + Send>;
+/// A job id with its `then()` and `catch()` callbacks.
+type JobCallbacks<R> = (String, Vec<ThenCallback<R>>, Vec<CatchCallback>);
 
 /// The `then()` and `catch()` callbacks of the jobs queued in this process, by job.
 #[doc(hidden)]
-pub struct Callbacks<R>(Mutex<Vec<(String, Vec<ThenCallback<R>>, Vec<CatchCallback>)>>);
+pub struct Callbacks<R>(Mutex<Vec<JobCallbacks<R>>>);
 
 impl<R> Callbacks<R> {
     pub(crate) const fn new() -> Self {
