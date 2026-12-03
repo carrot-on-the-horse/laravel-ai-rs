@@ -21,6 +21,8 @@ pub struct AgentPrompt {
     pub parent_tool_invocation_id: Option<String>,
     /// The approval decisions this prompt resumes a paused turn with.
     pub approval_decisions: Option<crate::approvals::Decisions>,
+    /// The ad-hoc history sent ahead of the prompt (PHP's `withMessages()`), if any.
+    pub messages: Option<Vec<crate::messages::Message>>,
 }
 
 impl std::fmt::Debug for AgentPrompt {

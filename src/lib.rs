@@ -51,7 +51,7 @@ pub use transcription::Transcription;
 pub use error::Error;
 pub use image::Image;
 pub use lab::Lab;
-pub use promptable::Promptable;
+pub use promptable::{AgentInput, Promptable};
 pub use service_provider::AiServiceProvider;
 pub use tool::{AgentTool, Tool, ToolApprovalExt, ToolError, ToolRequest};
 pub use tool_choice::ToolChoice;

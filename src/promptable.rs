@@ -38,6 +38,17 @@ pub trait Promptable: Agent + Sized {
         PendingAgentStream(PendingAgentPrompt::from_input(Arc::new(self), prompt.into()))
     }
 
+    /// Send `messages` ahead of the next prompt as its history (PHP's `withMessages()`). Each is
+    /// a [`Message`], or a `{"role": ..., "content": ...}` value. A conversational agent sends its
+    /// own history, so it may not be given one.
+    fn with_messages<M: IntoHistoryMessage>(self, messages: impl IntoIterator<Item = M>) -> Result<WithMessages<Self>, Error> {
+        if self.conversational() {
+            return Err(Error::Logic("Ad-hoc message history may not be combined with a conversational agent.".into()));
+        }
+        let messages = messages.into_iter().map(IntoHistoryMessage::into_history_message).collect::<Result<_, _>>()?;
+        Ok(WithMessages { agent: self, messages })
+    }
+
     /// Fake every prompt to this agent type in the running application.
     #[track_caller]
     fn fake(responses: impl Into<FakeResponses>) -> AgentFake {
@@ -64,6 +75,76 @@ pub enum PromptInput {
     Text(String),
     Message(UserMessage),
     Decisions(Decisions),
+    /// [`AgentInput`] that holds neither a message nor decisions: prompting with it fails.
+    Empty,
+}
+
+/// PHP's `AgentInput` contract: something that resolves to the prompt's user message or to the
+/// approval decisions that resume a paused run. Decisions win when it holds both.
+pub trait AgentInput {
+    fn message(&self) -> Option<UserMessage>;
+
+    fn decisions(&self) -> Option<Decisions>;
+}
+
+impl<T: AgentInput> From<&T> for PromptInput {
+    fn from(input: &T) -> Self {
+        match (input.decisions(), input.message()) {
+            (Some(decisions), _) => PromptInput::Decisions(decisions),
+            (None, Some(message)) => PromptInput::Message(message),
+            (None, None) => PromptInput::Empty,
+        }
+    }
+}
+
+/// A message for [`Promptable::with_messages`]: a [`Message`] or a raw `role`/`content` value.
+pub trait IntoHistoryMessage {
+    fn into_history_message(self) -> Result<Message, Error>;
+}
+
+impl IntoHistoryMessage for Message {
+    fn into_history_message(self) -> Result<Message, Error> {
+        Ok(self)
+    }
+}
+
+impl IntoHistoryMessage for UserMessage {
+    fn into_history_message(self) -> Result<Message, Error> {
+        Ok(Message::User(self))
+    }
+}
+
+impl IntoHistoryMessage for crate::messages::AssistantMessage {
+    fn into_history_message(self) -> Result<Message, Error> {
+        Ok(Message::Assistant(self))
+    }
+}
+
+impl IntoHistoryMessage for serde_json::Value {
+    fn into_history_message(self) -> Result<Message, Error> {
+        Message::try_from_value(&self)
+    }
+}
+
+/// An agent with ad-hoc history for its next prompt, from [`Promptable::with_messages`]. The
+/// history goes with that one prompt only.
+pub struct WithMessages<A> {
+    agent: A,
+    messages: Vec<Message>,
+}
+
+impl<A: Agent + Sized> WithMessages<A> {
+    pub fn prompt(self, prompt: impl Into<PromptInput>) -> PendingAgentPrompt {
+        let mut pending = PendingAgentPrompt::from_input(Arc::new(self.agent), prompt.into());
+        pending.messages = Some(self.messages);
+        pending
+    }
+
+    pub fn stream(self, prompt: impl Into<PromptInput>) -> PendingAgentStream {
+        let mut pending = PendingAgentPrompt::from_input(Arc::new(self.agent), prompt.into());
+        pending.messages = Some(self.messages);
+        PendingAgentStream(pending)
+    }
 }
 
 impl From<&str> for PromptInput {
@@ -106,11 +187,13 @@ pub struct PendingAgentPrompt {
     model: Option<String>,
     timeout: Option<u64>,
     decisions: Option<Decisions>,
+    messages: Option<Vec<Message>>,
+    empty_input: bool,
 }
 
 impl PendingAgentPrompt {
     pub fn new(agent: Arc<dyn Agent>, prompt: String) -> Self {
-        Self { agent, prompt, attachments: Vec::new(), provider: None, model: None, timeout: None, decisions: None }
+        Self { agent, prompt, attachments: Vec::new(), provider: None, model: None, timeout: None, decisions: None, messages: None, empty_input: false }
     }
 
     pub fn from_input(agent: Arc<dyn Agent>, input: PromptInput) -> Self {
@@ -118,6 +201,7 @@ impl PendingAgentPrompt {
             PromptInput::Text(text) => Self::new(agent, text),
             PromptInput::Message(message) => Self { attachments: message.attachments, ..Self::new(agent, message.content) },
             PromptInput::Decisions(decisions) => Self { decisions: Some(decisions), ..Self::new(agent, String::new()) },
+            PromptInput::Empty => Self { empty_input: true, ..Self::new(agent, String::new()) },
         }
     }
 
@@ -185,6 +269,9 @@ impl PendingAgentPrompt {
     }
 
     fn providers_and_models(&self, manager: &AiManager) -> Result<Vec<(String, Option<String>)>, Error> {
+        if self.empty_input {
+            return Err(Error::invalid("The agent input contains no user message or approval decisions."));
+        }
         let selection = self.provider.clone().or_else(|| self.agent.provider());
         let model = self.model.clone().or_else(|| match &selection {
             Some(ProviderSelection::Failover(_)) => None,
@@ -233,6 +320,7 @@ impl PendingAgentPrompt {
             parent_invocation_id,
             parent_tool_invocation_id,
             approval_decisions: self.decisions.clone(),
+            messages: self.messages.clone(),
         })
     }
 }
@@ -348,7 +436,7 @@ impl PendingAgentStream {
                 if !failed_over {
                     let meta = Meta::new(prompt.provider.name(), prompt.model.clone());
                     let mut streamed = StreamedAgentResponse::new(streamed_invocation_id.clone(), collected, meta);
-                    if streamed.response.has_pending_approvals() && !prompt.agent.conversational() {
+                    if streamed.response.has_pending_approvals() && !resumable(&prompt) {
                         Err(Error::ApprovalNotResumable)?;
                     }
                     if let Some(remembering) = &remembering {
@@ -382,12 +470,19 @@ impl IntoFuture for PendingAgentStream {
     }
 }
 
+/// PHP's `throwIfNotResumable()`: a pause can be resumed from persisted history, or from an
+/// ad-hoc history the client replays, even one that carried no messages on its first turn.
+fn resumable(prompt: &AgentPrompt) -> bool {
+    prompt.agent.conversational() || prompt.messages.is_some()
+}
+
 fn prompt_messages(prompt: &AgentPrompt) -> Vec<Message> {
     // A remembering agent sends its stored conversation instead (PHP's trait overrides `messages()`)...
-    let history = match prompt.agent.conversation() {
+    let mut history = prompt.messages.clone().unwrap_or_default();
+    history.extend(match prompt.agent.conversation() {
         Some(conversation) => conversation.history(),
         None => prompt.agent.messages(),
-    };
+    });
     // Replay blocks only make sense to the provider that made them...
     let mut messages: Vec<Message> = history
         .into_iter()
@@ -508,7 +603,7 @@ async fn generate_prompt(
         }, resume)
         .await?;
 
-    if response.has_pending_approvals() && !agent.conversational() {
+    if response.has_pending_approvals() && !resumable(&prompt) {
         return Err(Error::ApprovalNotResumable);
     }
 
