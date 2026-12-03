@@ -202,6 +202,52 @@ impl DatabaseConversationStore {
         Ok(paused.id)
     }
 
+    /// PHP's `storeApprovalResults()`, run in its transaction.
+    async fn record_approval_results(&self, conversation_id: &str, tool_results: &[ToolResult]) -> Result<(), Error> {
+        let result_ids: Vec<String> = tool_results.iter().map(|result| result.id.clone()).collect();
+        let paused: Vec<MessageRow> =
+            self.assistant_rows(conversation_id).filter(col("status").eq(MessageStatus::Paused.as_str())).lock_for_update().get().await?;
+        let Some(row) = paused.iter().find(|row| paused_call_ids(row).iter().any(|id| result_ids.contains(id))) else {
+            return Err(Error::ApprovalMismatch {
+                message: "The approval results do not match a paused conversation turn.".into(),
+                pending: paused.first().map(pending_approvals_in).unwrap_or_default(),
+            });
+        };
+        let resolved: HashMap<&str, &ToolResult> = tool_results.iter().map(|result| (result.id.as_str(), result)).collect();
+        let steps: Vec<Value> = decoded_steps(row)
+            .into_iter()
+            .map(|mut step| {
+                let calls: Vec<Value> = step_list(&step, "tool_calls")
+                    .into_iter()
+                    .map(|call| {
+                        let Value::Object(mut call) = call else { return call };
+                        let id = call.get("id").and_then(Value::as_str).unwrap_or_default().to_string();
+                        if let Some(result) = resolved.get(id.as_str())
+                            && !call.contains_key("result")
+                        {
+                            // Arguments come along because an edited approval runs the tool with different ones...
+                            let result = serde_json::to_value(result).unwrap_or_default();
+                            for key in ["arguments", "result", "denied", "failed"] {
+                                if let Some(value) = result.get(key) {
+                                    call.insert(key.into(), value.clone());
+                                }
+                            }
+                        }
+                        Value::Object(call)
+                    })
+                    .collect();
+                step.insert("tool_calls".into(), Value::Array(calls));
+                Value::Object(step)
+            })
+            .collect();
+        let now = laravel::now().timestamp();
+        self.messages()
+            .filter(col("id").eq(row.id.clone()))
+            .update(values! { steps: Value::Array(steps).to_string(), updated_at: now })
+            .await?;
+        Ok(())
+    }
+
     async fn forget_replay_blocks(&self, conversation_id: &str) -> Result<(), Error> {
         let rows: Vec<MessageRow> = self
             .messages()
@@ -373,48 +419,12 @@ impl ConversationStore for DatabaseConversationStore {
         if tool_results.is_empty() {
             return Ok(());
         }
-        let result_ids: Vec<String> = tool_results.iter().map(|result| result.id.clone()).collect();
-        let paused: Vec<MessageRow> =
-            self.assistant_rows(conversation_id).filter(col("status").eq(MessageStatus::Paused.as_str())).get().await?;
-        let Some(row) = paused.iter().find(|row| paused_call_ids(row).iter().any(|id| result_ids.contains(id))) else {
-            return Err(Error::ApprovalMismatch {
-                message: "The approval results do not match a paused conversation turn.".into(),
-                pending: paused.first().map(pending_approvals_in).unwrap_or_default(),
-            });
+        let connection = match &self.connection {
+            Some(name) => db::connection(name)?,
+            None => db::default_connection()?,
         };
-        let resolved: HashMap<&str, &ToolResult> = tool_results.iter().map(|result| (result.id.as_str(), result)).collect();
-        let steps: Vec<Value> = decoded_steps(row)
-            .into_iter()
-            .map(|mut step| {
-                let calls: Vec<Value> = step_list(&step, "tool_calls")
-                    .into_iter()
-                    .map(|call| {
-                        let Value::Object(mut call) = call else { return call };
-                        let id = call.get("id").and_then(Value::as_str).unwrap_or_default().to_string();
-                        if let Some(result) = resolved.get(id.as_str())
-                            && !call.contains_key("result")
-                        {
-                            // Arguments come along because an edited approval runs the tool with different ones...
-                            let result = serde_json::to_value(result).unwrap_or_default();
-                            for key in ["arguments", "result", "denied", "failed"] {
-                                if let Some(value) = result.get(key) {
-                                    call.insert(key.into(), value.clone());
-                                }
-                            }
-                        }
-                        Value::Object(call)
-                    })
-                    .collect();
-                step.insert("tool_calls".into(), Value::Array(calls));
-                Value::Object(step)
-            })
-            .collect();
-        let now = laravel::now().timestamp();
-        self.messages()
-            .filter(col("id").eq(row.id.clone()))
-            .update(values! { steps: Value::Array(steps).to_string(), updated_at: now })
-            .await?;
-        Ok(())
+        // The paused row is read and rewritten in one transaction, so two resolutions can't interleave...
+        connection.transaction(async |_| Ok(self.record_approval_results(conversation_id, tool_results).await)).await?
     }
 }
 
@@ -662,8 +672,7 @@ fn assistant_turn_from(row: &MessageRow) -> Vec<Message> {
             .iter()
             .filter(|call| failed || is_answered(call) || call_id(call).is_some_and(|id| pending.contains(&id)))
             .collect();
-        let tool_calls: Vec<ToolCall> =
-            replayed.iter().filter_map(|call| serde_json::from_value(Value::Object((*call).clone())).ok()).collect();
+        let tool_calls: Vec<ToolCall> = replayed.iter().filter_map(|call| tool_call_from(call)).collect();
         // A failed turn died with calls it never answered, so the model is told it may have run them...
         let tool_results: Vec<ToolResult> = replayed
             .iter()
@@ -686,6 +695,21 @@ fn assistant_turn_from(row: &MessageRow) -> Vec<Message> {
         }
     }
     messages
+}
+
+/// PHP's `ToolCall::fromArray()`. PHP stores empty arguments as `[]`, so a list reads as none.
+fn tool_call_from(call: &Map<String, Value>) -> Option<ToolCall> {
+    let string = |key: &str| call.get(key).and_then(Value::as_str).map(str::to_string);
+    Some(ToolCall {
+        id: call_id(call)?,
+        name: string("name").unwrap_or_default(),
+        arguments: call.get("arguments").and_then(Value::as_object).cloned().unwrap_or_default(),
+        result_id: string("result_id"),
+        reasoning_id: string("reasoning_id"),
+        reasoning_summary: call.get("reasoning_summary").filter(|summary| !summary.is_null()).cloned(),
+        reasoning_encrypted_content: string("reasoning_encrypted_content"),
+        thought_signature: string("thought_signature"),
+    })
 }
 
 /// PHP's `ToolResult::fromArray()`.

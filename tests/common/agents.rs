@@ -527,3 +527,28 @@ impl Agent for RememberingAssistantAgent {
         Some(&self.conversation)
     }
 }
+
+/// tests/Fixtures/Agents/RememberingToolUsingAgent.php: `#[MaxSteps(4)]`
+#[derive(Default)]
+#[allow(dead_code)]
+pub struct RememberingToolUsingAgent {
+    pub conversation: laravel_ai_rs::conversations::Conversation,
+}
+
+impl Agent for RememberingToolUsingAgent {
+    fn instructions(&self) -> String {
+        "You are a helpful assistant that always uses the available tool to generate a number.".into()
+    }
+
+    fn tools(&self) -> Vec<Arc<dyn Tool>> {
+        vec![Arc::new(FixedNumberGenerator { throws_exception: false })]
+    }
+
+    fn max_steps(&self) -> Option<u32> {
+        Some(4)
+    }
+
+    fn conversation(&self) -> Option<&laravel_ai_rs::conversations::Conversation> {
+        Some(&self.conversation)
+    }
+}
