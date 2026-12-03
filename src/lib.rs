@@ -38,6 +38,7 @@ pub mod similarity_search;
 pub mod stores;
 pub mod streaming;
 mod service_provider;
+pub mod summarize;
 pub mod support;
 pub mod testing;
 pub mod tool;
