@@ -73,7 +73,7 @@ impl StreamedAgentResponse {
     }
 }
 
-type ThenCallback = Box<dyn FnOnce(&StreamedAgentResponse) + Send>;
+type ThenCallback = Box<dyn FnOnce(&mut StreamedAgentResponse) + Send>;
 type CatchCallback = Box<dyn FnOnce(&Error) + Send>;
 
 /// The response of `agent.stream(..)`: a stream of events that, once read to the end, also
@@ -82,6 +82,8 @@ pub struct StreamableAgentResponse {
     pub invocation_id: String,
     /// The conversation the stream is remembered in, for remembering agents.
     pub conversation_id: Option<String>,
+    /// Who the conversation belongs to (PHP's `conversationUser`).
+    pub conversation_participant: Option<crate::conversations::Participant>,
     /// The rows a remembered stream wrote, once it has been read to its end.
     pub user_message_id: Option<String>,
     pub assistant_message_id: Option<String>,
@@ -136,6 +138,7 @@ impl StreamableAgentResponse {
         Self {
             invocation_id: invocation_id.into(),
             conversation_id: None,
+            conversation_participant: None,
             user_message_id: None,
             assistant_message_id: None,
             events: Vec::new(),
@@ -159,13 +162,32 @@ impl StreamableAgentResponse {
         self
     }
 
-    /// Run a callback once the stream completes (at once, if it already has).
-    pub fn then(mut self, callback: impl FnOnce(&StreamedAgentResponse) + Send + 'static) -> Self {
-        match &self.streamed {
-            Some(streamed) => callback(streamed),
+    /// Run a callback once the stream completes (at once, if it already has). The conversation
+    /// the callback places the response in is reported on this response too.
+    pub fn then(mut self, callback: impl FnOnce(&mut StreamedAgentResponse) + Send + 'static) -> Self {
+        match self.streamed.take() {
+            Some(mut streamed) => {
+                callback(&mut streamed);
+                self.sync_conversation(&streamed);
+                self.streamed = Some(streamed);
+            }
             None => self.then_callbacks.push(Box::new(callback)),
         }
         self
+    }
+
+    /// Say which conversation the stream belongs to (PHP's `withinConversation()`).
+    pub fn within_conversation(mut self, conversation_id: impl Into<String>, participant: Option<crate::conversations::Participant>) -> Self {
+        self.conversation_id = Some(conversation_id.into());
+        self.conversation_participant = participant;
+        self
+    }
+
+    fn sync_conversation(&mut self, streamed: &StreamedAgentResponse) {
+        self.conversation_id = streamed.response.conversation_id.clone();
+        self.conversation_participant = streamed.response.conversation_participant.clone();
+        self.user_message_id = streamed.response.user_message_id.clone();
+        self.assistant_message_id = streamed.response.assistant_message_id.clone();
     }
 
     /// Run a callback when the stream fails.
@@ -212,18 +234,19 @@ impl StreamableAgentResponse {
             self.meta.model = Some(start.model.clone());
         }
         let mut streamed = StreamedAgentResponse::new(self.invocation_id.clone(), self.events.clone(), self.meta.clone());
+        streamed.response.conversation_id = self.conversation_id.clone();
+        streamed.response.conversation_participant = self.conversation_participant.clone();
+        // A remembered stream knows, once it ends, whether and where it was stored...
         if let Some(stored) = self.stored.take() {
-            self.conversation_id = stored.conversation_id.clone().or(self.conversation_id.take());
-            self.user_message_id = stored.user_message_id.clone();
-            self.assistant_message_id = stored.assistant_message_id.clone();
             streamed.response.conversation_id = stored.conversation_id;
             streamed.response.conversation_participant = stored.participant;
             streamed.response.user_message_id = stored.user_message_id;
             streamed.response.assistant_message_id = stored.assistant_message_id;
         }
         for callback in std::mem::take(&mut self.then_callbacks) {
-            callback(&streamed);
+            callback(&mut streamed);
         }
+        self.sync_conversation(&streamed);
         self.streamed = Some(streamed);
     }
 }

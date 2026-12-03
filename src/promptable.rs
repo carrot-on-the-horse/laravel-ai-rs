@@ -457,6 +457,7 @@ impl PendingAgentStream {
         };
 
         let mut response = StreamableAgentResponse::new(invocation_id, events.boxed(), meta).with_stored_turn(stored_turn);
+        response.conversation_participant = conversation_id.as_ref().and_then(|_| pending.agent.conversation()).and_then(crate::conversations::Conversation::participant);
         response.conversation_id = conversation_id;
         Ok(response)
     }

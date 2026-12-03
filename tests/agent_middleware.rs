@@ -3,14 +3,14 @@
 //! PHP middleware are closures or classes with `handle($step, $next)`; here they are
 //! `middleware(|step, next| async move { .. })` or a `StepMiddleware`, and `withMiddleware()` /
 //! `withTools()` come from `AgentExt`. Not ported: "must return the next step result or a step
-//! response", which the types enforce; and the conversation memory cases (a stopped turn is
-//! remembered, stream conversation ids), which come with the conversation store port.
+//! response", which the types enforce. PHP's `then()` callbacks on a stream take the completed
+//! response mutably here, so one may place it in a conversation.
 
 mod common;
 
 use std::sync::{Arc, Mutex};
 
-use common::agents::{AssistantAgent, StructuredAgent};
+use common::agents::{AssistantAgent, RememberingAssistantAgent, StructuredAgent};
 use common::tools::{FixedNumberGenerator, NamedTool};
 use laravel::event::{self, Event};
 use laravel::testing::prelude::*;
@@ -24,6 +24,10 @@ use laravel_ai_rs::middleware::{Next, PendingStep, StepMiddleware, StepResult, S
 use laravel_ai_rs::provider_tools::WebSearch;
 use laravel_ai_rs::responses::data::{FinishReason, Meta, TextUsage, ToolCall};
 use laravel_ai_rs::streaming::StreamEvent;
+use laravel_ai_rs::conversations::{ConversationStore, DatabaseConversationStore, Participant, ParticipantKey, RemembersConversations, use_store};
+use laravel_ai_rs::prompt::AgentPrompt;
+use laravel_ai_rs::responses::AgentResponse;
+use laravel_ai_rs::responses::data::ToolResult;
 use laravel_ai_rs::{Agent, AgentExt, Error, Promptable, Tool, ToolChoice};
 use serde_json::{Map, Value, json};
 
@@ -548,4 +552,221 @@ async fn agent_middleware_that_fails_before_the_model_is_called_fails_the_run_wi
     assert!(matches!(&error, Error::Runtime(m) if m == "Blocked by middleware."), "{error:?}");
     events.assert_not_dispatched::<StepFailed>();
     events.assert_dispatched_where::<AgentFailed>(|event| event.failure.message == "Blocked by middleware.");
+}
+
+/// tests/Fixtures/FakeConversationStore.php
+struct FakeConversationStore;
+
+#[async_trait::async_trait]
+impl ConversationStore for FakeConversationStore {
+    async fn latest_conversation_id(&self, _: &str, _: &ParticipantKey, _: &str) -> Result<Option<String>, Error> {
+        Ok(None)
+    }
+
+    async fn store_conversation(&self, _: Option<&str>, _: Option<&ParticipantKey>, _: &str, id: Option<String>) -> Result<String, Error> {
+        Ok(id.unwrap_or_else(|| "conversation-123".into()))
+    }
+
+    async fn store_user_message(&self, _: &str, _: Option<&str>, _: Option<&ParticipantKey>, _: &str, _: &UserMessage) -> Result<String, Error> {
+        Ok("user-message-123".into())
+    }
+
+    async fn store_assistant_message(
+        &self,
+        _: &str,
+        _: Option<&str>,
+        _: Option<&ParticipantKey>,
+        _: &AgentPrompt,
+        _: &AgentResponse,
+        _: Option<&Error>,
+    ) -> Result<Option<String>, Error> {
+        Ok(Some("assistant-message-123".into()))
+    }
+
+    async fn latest_conversation_messages(&self, _: &str, _: usize) -> Result<Vec<Message>, Error> {
+        Ok(Vec::new())
+    }
+
+    async fn store_approval_results(&self, _: &str, _: &[ToolResult]) -> Result<(), Error> {
+        Ok(())
+    }
+}
+
+fn user() -> Participant {
+    Participant::new("stdClass", 1)
+}
+
+/// The classes of the conversation's remembered messages, as PHP names them.
+async fn remembered_kinds(conversation_id: &str) -> Vec<&'static str> {
+    DatabaseConversationStore::new(None)
+        .latest_conversation_messages(conversation_id, 10)
+        .await
+        .unwrap()
+        .iter()
+        .map(|message| match message {
+            Message::User(_) => "Message",
+            Message::Assistant(_) => "AssistantMessage",
+            Message::ToolResult(_) => "ToolResultMessage",
+        })
+        .collect()
+}
+
+async fn stored_conversation(title: &str) -> String {
+    DatabaseConversationStore::new(None).store_conversation(Some("user"), Some(&ParticipantKey::Int(1)), title, None).await.unwrap()
+}
+
+#[laravel::test(app = common::create_with_database)]
+async fn a_stopped_turn_is_remembered_up_to_its_last_tool_result(_app: Application) {
+    RememberingAssistantAgent::fake([tool_call("call_1"), "Fake response".into()]);
+    let conversation_id = stored_conversation("Stopped conversation").await;
+
+    RememberingAssistantAgent::default()
+        .with_tools(fixed())
+        .with_middleware([Stop::unless(|step: &PendingStep| step.is_first_step())])
+        .continue_conversation(conversation_id.clone(), Some(user()))
+        .prompt("Test prompt")
+        .await
+        .unwrap();
+
+    assert_eq!(remembered_kinds(&conversation_id).await, ["Message", "AssistantMessage", "ToolResultMessage"]);
+}
+
+#[laravel::test(app = common::create_with_database)]
+async fn a_turn_stopped_before_its_first_step_is_remembered_without_an_assistant_message(_app: Application) {
+    RememberingAssistantAgent::fake(["Fake response"]);
+    let conversation_id = stored_conversation("Stopped conversation").await;
+
+    RememberingAssistantAgent::default()
+        .with_middleware([Stop::when(true)])
+        .continue_conversation(conversation_id.clone(), Some(user()))
+        .prompt("Test prompt")
+        .await
+        .unwrap();
+
+    assert_eq!(remembered_kinds(&conversation_id).await, ["Message"]);
+}
+
+#[laravel::test(app = common::create)]
+async fn stream_response_conversation_id_is_available_after_remembered_conversations_stream_completes(_app: Application) {
+    use_store(Arc::new(FakeConversationStore));
+    RememberingAssistantAgent::fake(["Fake response"]);
+
+    let agent = RememberingAssistantAgent::default().for_user(user());
+    let conversation = agent.conversation.clone();
+
+    let mut response = agent.stream("Test prompt").await.unwrap();
+    response.collect_events().await.unwrap();
+
+    assert!(response.conversation_id.is_some());
+    assert_eq!(response.conversation_id, conversation.current());
+    assert_eq!(response.conversation_participant, Some(user()));
+}
+
+#[laravel::test(app = common::create)]
+async fn stream_response_conversation_id_is_available_when_continuing_an_existing_conversation(_app: Application) {
+    use_store(Arc::new(FakeConversationStore));
+    RememberingAssistantAgent::fake(["Fake response"]);
+
+    let mut response = RememberingAssistantAgent::default()
+        .continue_conversation("existing-conversation-id", Some(user()))
+        .stream("Test prompt")
+        .await
+        .unwrap();
+    response.collect_events().await.unwrap();
+
+    assert_eq!(response.conversation_id.as_deref(), Some("existing-conversation-id"));
+    assert_eq!(response.conversation_participant, Some(user()));
+}
+
+#[laravel::test(app = common::create)]
+async fn stream_response_conversation_id_syncs_after_late_then_callbacks(_app: Application) {
+    AssistantAgent::fake(["Fake response"]);
+
+    let mut response = AssistantAgent.stream("Test prompt").await.unwrap();
+    response.collect_events().await.unwrap();
+
+    let response = response.then(|response| {
+        response.response.conversation_id = Some("late-conversation-id".into());
+        response.response.conversation_participant = Some(user());
+    });
+
+    assert_eq!(response.conversation_id.as_deref(), Some("late-conversation-id"));
+    assert_eq!(response.conversation_participant, Some(user()));
+}
+
+#[laravel::test(app = common::create)]
+async fn stream_response_preserves_manually_assigned_conversation_id_without_a_participant(_app: Application) {
+    AssistantAgent::fake(["Fake response"]);
+
+    let mut response = AssistantAgent.stream("Test prompt").await.unwrap().within_conversation("manual-conversation-id", None);
+    response.collect_events().await.unwrap();
+
+    assert_eq!(response.conversation_id.as_deref(), Some("manual-conversation-id"));
+    assert_eq!(response.conversation_participant, None);
+}
+
+#[laravel::test(app = common::create_with_database)]
+async fn an_ownerless_successful_stream_does_not_retain_an_unpersisted_conversation_id(_app: Application) {
+    RememberingAssistantAgent::fake(["Fake response"]);
+
+    let agent = RememberingAssistantAgent::default();
+    let conversation = agent.conversation.clone();
+
+    let mut response = agent.stream("Test prompt").await.unwrap();
+    response.collect_events().await.unwrap();
+
+    assert_eq!(conversation.current(), None);
+    assert_eq!(response.conversation_id, None);
+    assert_eq!(response.conversation_participant, None);
+}
+
+#[laravel::test(app = common::create_with_database)]
+async fn step_middleware_that_compacts_the_history_does_not_change_what_the_conversation_remembers(_app: Application) {
+    RememberingAssistantAgent::fake([tool_call("call_1"), "Fake response".into()]);
+    let conversation_id = stored_conversation("Compacted conversation").await;
+    let sent = Arc::new(Mutex::new(Vec::new()));
+    let recorded = sent.clone();
+
+    let response = RememberingAssistantAgent::default()
+        .with_tools(fixed())
+        .with_middleware([
+            middleware(|step: PendingStep, next: Next| async move {
+                let step = if step.is_first_step() {
+                    step
+                } else {
+                    let last = step.messages.last().cloned();
+                    step.with_messages(last)
+                };
+                next(step).await
+            }),
+            middleware(move |step: PendingStep, next: Next| {
+                recorded.lock().unwrap().push(step.messages.len());
+                next(step)
+            }),
+        ])
+        .continue_conversation(conversation_id.clone(), Some(user()))
+        .prompt("Test prompt")
+        .await
+        .unwrap();
+
+    #[derive(laravel::db::FromRow)]
+    struct Row {
+        content: String,
+        steps: String,
+    }
+    let assistant: Row = laravel::db::table("agent_conversation_messages")
+        .select(["content", "steps"])
+        .filter(laravel::db::col("role").eq("assistant"))
+        .first()
+        .await
+        .unwrap()
+        .unwrap();
+    let steps: Value = serde_json::from_str(&assistant.steps).unwrap();
+
+    assert_eq!(*sent.lock().unwrap(), [1, 1]);
+    assert_eq!(response.text, "Fake response");
+    assert_eq!(assistant.content, "Fake response");
+    assert_eq!(steps[0]["tool_calls"].as_array().unwrap().len(), 1);
+    assert_eq!(steps[0]["tool_calls"][0]["result"], "72019");
+    assert_eq!(remembered_kinds(&conversation_id).await, ["Message", "AssistantMessage", "ToolResultMessage", "AssistantMessage"]);
 }
