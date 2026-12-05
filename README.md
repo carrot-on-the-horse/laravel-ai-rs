@@ -1,7 +1,7 @@
 # laravel-ai-rs
 
 A Rust port of the [Laravel AI SDK](https://github.com/laravel/ai) for
-[Laravel for Rust](https://github.com/laravel/rust-framework) (`laravel-rust` 0.1.x, Rust 1.99+).
+[Laravel for Rust](https://github.com/laravel/rust-framework) (`laravel-rust` 0.2, Rust 1.99+).
 
 It was ported test-first: the PHP package's Pest suite is the specification, and each PHP test has a
 Rust test with the same name. `python3 tools/spec.py status` shows how many are covered (3,116 of

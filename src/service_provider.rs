@@ -7,6 +7,9 @@ use laravel::foundation::ServiceProvider;
 use crate::config::AiConfig;
 use crate::manager::AiState;
 
+// The conversation tables, run alongside the application's own migrations.
+laravel::db::migrations!(fn migrations = "database/migrations");
+
 /// Add with `providers.add(AiServiceProvider)` in `src/app.rs`.
 pub struct AiServiceProvider;
 
@@ -17,7 +20,6 @@ impl ServiceProvider for AiServiceProvider {
     }
 
     fn register(&self, app: &mut Registrar) {
-        // The conversation tables, run alongside the application's own migrations...
-        app.migrations().add(laravel::db::migrations!("database/migrations"));
+        app.migrations().add(migrations());
     }
 }
