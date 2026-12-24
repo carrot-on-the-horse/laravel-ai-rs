@@ -1,6 +1,6 @@
 [package]
 name = "laravel-ai-rs"
-version = "0.2.0"
+version = "0.5.0"
 edition = "2024"
 description = "A test-first Rust port of the Laravel AI SDK for Laravel for Rust"
 license = "MIT"
@@ -20,7 +20,7 @@ indexmap = "2.14.2"
 infer = "0.19.0"
 mime_guess = "2.0.5"
 base64 = "0.23.1"
-laravel-rust = { version = "0.2.0", default-features = false, features = ["database"] }
+laravel-rust = { version = "0.5.0", default-features = false, features = ["database"] }
 serde = { version = "1.0.229", features = ["derive"] }
 sha2 = "0.11.3"
 serde_json = { version = "1.0.154", features = ["preserve_order"] }
@@ -31,7 +31,7 @@ tokio = { version = "1.54.1", features = ["rt"] }
 tracing = "0.1.44"
 
 [dev-dependencies]
-laravel-rust = { version = "0.2.0", default-features = false, features = ["database-sqlite"] }
+laravel-rust = { version = "0.5.0", default-features = false, features = ["database-sqlite"] }
 axum = { version = "0.8", default-features = false }
 rand = "0.9"
 tempfile = "3.27.0"

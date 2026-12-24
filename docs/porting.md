@@ -1,7 +1,7 @@
 # Laravel AI → Laravel for Rust: test-first port
 
 Source: [laravel/ai](https://github.com/laravel/ai) (PHP, ~530 source files).
-Target: a Laravel for Rust package (`laravel-rust` 0.2, Rust 1.99+), installed in an app with
+Target: a Laravel for Rust package (`laravel-rust` 0.5, Rust 1.99+), installed in an app with
 `providers.add(AiServiceProvider)`.
 
 ## How "test first" works here

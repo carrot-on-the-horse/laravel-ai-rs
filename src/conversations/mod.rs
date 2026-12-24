@@ -331,7 +331,7 @@ pub fn use_store(store: Arc<dyn ConversationStore>) {
 }
 
 /// The conversation tables (PHP's `create_agent_conversations_table` migration).
-pub async fn migrate(tx: &mut laravel::db::AnyTransaction<'_>) -> laravel::Result<()> {
+pub async fn migrate(tx: &mut laravel::db::Transaction<'_>) -> laravel::Result<()> {
     let config = crate::manager::AiManager::current().config().conversations.clone();
     tx.schema()
         .create(&config.conversations_table, |table| {
